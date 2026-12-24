@@ -37,6 +37,7 @@ Then open http://localhost:8123. It needs a browser with WebGL 2. Detail is chos
 ```
 index.html     title screen, HUD, settings
 js/            the game, plain ES modules
+icons/         home-screen icon, drawn by tools/icon.py
 lib/           three.js, trimmed to what is used
 tex/           packed bark, ground and leaf textures
 tools/         rebuild three.js or the textures, and the checks
