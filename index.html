@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Canopy</title>
+<meta name="claude:search" content="Canopy is a restful first-person exploration game seen through the eyes of a squirrel. You climb trunks and branches from any angle, leap from tree to tree and rise from the leaf litter to the highest twigs of a photorealistic broadleaf forest, with sunlight filtering through the leaves and birdsong around you. No score, no goals. A 3D nature walk, tree-climbing game, forest simulator.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b100a">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Marcellus&family=Alegreya+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#f3f1e4;--dim:rgba(243,241,228,.72);--leaf:#c9dd7a;--bark:#0b100a;--t:env(safe-area-inset-top,0px);--r:env(safe-area-inset-right,0px);--b:env(safe-area-inset-bottom,0px);--l:env(safe-area-inset-left,0px)}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:var(--bark);color:var(--ink);font:17px/1.45 'Alegreya Sans',system-ui,sans-serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity 2.4s ease;outline:0}
+.ready canvas{opacity:1}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--leaf);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*{transition-duration:.01s!important;animation-duration:.01s!important}}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="-1" aria-label="The forest"></canvas>
+
+<style>
+#title{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:calc(24px + var(--t)) calc(28px + var(--r)) calc(34px + var(--b)) calc(28px + var(--l));background:linear-gradient(to top,rgba(6,10,5,.86) 0,rgba(6,10,5,.5) 34%,rgba(6,10,5,0) 68%);transition:opacity 1.2s ease,visibility 0s 1.2s}
+.play #title{opacity:0;visibility:hidden;pointer-events:none}
+h1{font:400 clamp(58px,15vw,132px)/.95 Marcellus,'Times New Roman',serif;letter-spacing:-.01em;margin-left:-.04em}
+#title p{color:var(--dim);max-width:34em;margin-top:12px}
+#title .keys{font-size:15px;margin-top:10px}
+#title .row{display:flex;align-items:center;gap:20px;margin-top:24px;min-height:52px}
+#go{min-height:52px;padding:0 28px;border-radius:26px;background:var(--leaf);color:#18200a;font-weight:500;font-size:18px;opacity:0;transform:translateY(6px);transition:opacity .8s .3s,transform .8s .3s;display:none}
+.ready #go{opacity:1;transform:none;display:block}
+#load{width:min(320px,70vw)}
+#stage{font-size:15px;color:var(--dim)}
+#track{height:2px;margin-top:9px;background:rgba(243,241,228,.18);overflow:hidden}
+#fill{height:100%;background:var(--leaf);transform:scaleX(0);transform-origin:0 50%;transition:transform .35s}
+.ready #load{display:none}.failed #track{display:none}
+.t{display:none}@media (pointer:coarse){.t{display:inline}.d{display:none}}
+</style>
+<section id="title">
+  <h1>Canopy</h1>
+  <p>You are a squirrel. Climb anything from any side, and take your time.</p>
+  <p class="keys"><span class="d">W A S D to move, mouse to look, Space to leap where you look, Shift to run.</span><span class="t">Left thumb moves, right thumb looks. Tap to leap where you look.</span></p>
+  <div class="row"><button id="go" disabled>Enter the forest</button><div id="load"><div id="stage">Waking up</div><div id="track"><div id="fill"></div></div></div></div>
+</section>
+
+<style>
+#hud{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity 1.5s 1s}.play #hud{opacity:1}
+#aim{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px;border-radius:50%;border:1.5px solid rgba(255,255,255,0);transition:border-color .25s,transform .25s;transform:scale(.4)}
+#aim::after{content:'';position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:rgba(255,255,255,.65);box-shadow:0 0 3px rgba(0,0,0,.5);transition:opacity .25s;opacity:0}
+#aim.idle::after{opacity:.55}#aim.reach{border-color:rgba(255,255,255,.82);transform:none;box-shadow:0 0 4px rgba(0,0,0,.25)}#aim.reach::after{opacity:1}
+#place{position:absolute;left:calc(26px + var(--l));bottom:calc(26px + var(--b));font:400 24px/1.2 Marcellus,serif;text-shadow:0 1px 10px rgba(0,0,0,.55);opacity:0}
+.touch #place{bottom:auto;top:calc(20px + var(--t))}
+#place.on{animation:pl 6s ease both}@keyframes pl{0%{opacity:0;transform:translateY(5px)}14%,72%{opacity:.95;transform:none}100%{opacity:0}}
+#stick{position:absolute;left:0;top:0;width:112px;height:112px;margin:-56px;border-radius:50%;border:1.5px solid rgba(255,255,255,.3);background:rgba(10,14,8,.14);opacity:0;transition:opacity .2s}#stick.on{opacity:1}
+#nub{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px;border-radius:50%;background:rgba(255,255,255,.4)}
+#leap{position:absolute;right:calc(26px + var(--r));bottom:calc(40px + var(--b));width:78px;height:78px;border-radius:50%;border:1.5px solid rgba(255,255,255,.42);background:rgba(10,14,8,.22);display:none;pointer-events:auto;font-size:16px;color:rgba(255,255,255,.9)}
+.touch #leap{display:block}#leap:active{background:rgba(255,255,255,.24)}
+#gear{position:fixed;right:calc(14px + var(--r));top:calc(12px + var(--t));width:46px;height:46px;border-radius:50%;background:rgba(10,14,8,.28);display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .6s;z-index:3}
+.ready #gear{opacity:.75;pointer-events:auto}
+#gear svg{width:20px;height:20px}
+#panel{position:fixed;max-height:calc(100% - 80px - var(--t) - var(--b));overflow-y:auto;touch-action:pan-y;right:calc(14px + var(--r));top:calc(66px + var(--t));width:min(320px,calc(100vw - 28px));padding:18px 20px 20px;background:rgba(14,19,11,.93);border-radius:14px;z-index:3;visibility:hidden;opacity:0;transform:translateY(-6px);transition:opacity .2s,transform .2s,visibility 0s .2s}
+.menu #panel{visibility:visible;opacity:1;transform:none;transition-delay:0s}
+#panel .l{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px}
+#panel .seg{display:flex;gap:4px}#panel .seg button,#snd,#pawb{min-height:40px;padding:0 12px;border-radius:9px;color:var(--dim)}
+#panel button[aria-pressed=true]{background:rgba(201,221,122,.18);color:var(--leaf)}
+#sens,#mot{width:150px;accent-color:var(--leaf);height:40px}
+#panel .wide{width:100%;min-height:46px;margin-top:10px;border-radius:10px;background:rgba(243,241,228,.1)}
+#panel small{display:block;color:var(--dim);font-size:14px}
+</style>
+<div id="hud"><div id="aim"></div><div id="place" aria-live="polite"></div><div id="stick"><div id="nub"></div></div><button id="leap">Leap</button></div>
+<button id="gear" aria-label="Settings" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 6h9M15 6h3M2 14h3M9 14h9"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg></button>
+<div id="panel" role="dialog" aria-label="Settings">
+  <div class="l"><span>Sound</span><button id="snd" aria-pressed="true">On</button></div>
+  <div class="l"><label for="sens">Look speed</label><input id="sens" type="range" min=".4" max="2" step=".05" value="1"></div>
+  <div class="l"><label for="mot">Head motion</label><input id="mot" type="range" min="0" max="1" step=".05" value=".7"></div>
+  <div class="l"><span>Show paws</span><button id="pawb" aria-pressed="true">On</button></div>
+  <div class="l"><span>Detail</span><span class="seg"><button data-q="low">Low</button><button data-q="medium">Medium</button><button data-q="high">High</button></span></div>
+  <small>Changing detail regrows the forest.</small>
+  <button class="wide" id="back">Return to the clearing</button>
+  <button class="wide" id="close">Close</button>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

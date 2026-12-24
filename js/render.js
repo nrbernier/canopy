@@ -1,0 +1,237 @@
+// The renderer: streams the forest at the right detail, bakes light, and assembles each frame.
+import * as THREE from '../lib/three.module.min.js';
+import * as G from './glsl.js';
+import { MATS, LEAVES, TWIGS } from './trees.js';
+import { twigGeometry, floorGeometry, fungi } from './foliage.js';
+import { rng, v3, noise3, fbm2, clamp, lerp, smooth } from './math.js';
+import { GN, GS } from './field.js';
+
+const TAU = Math.PI * 2, U = (v) => ({ value: v });
+export const SUN = v3.norm([.46, .80, -.39]);
+const REACH = 50, DEEP = 140;            // half-width and depth of the sun's view, in metres
+
+export class Renderer {
+  constructor(canvas, q) {
+    this.q = q;
+    const r = this.r = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, alpha: false, powerPreference: 'high-performance' });
+    r.outputColorSpace = THREE.LinearSRGBColorSpace; r.autoClear = false; r.sortObjects = false; r.info.autoReset = false; this.gl = r.getContext();
+    if (!this.gl.getExtension('EXT_color_buffer_float') && !this.gl.getExtension('EXT_color_buffer_half_float')) throw new Error('This device cannot draw to high-range colour buffers.');
+    this.cam = new THREE.Camera(); this.scene = new THREE.Scene(); this.shadowScene = new THREE.Scene(); this.scene.matrixWorldAutoUpdate = this.shadowScene.matrixWorldAutoUpdate = false;
+    this.u = {
+      uTime: U(0), uFrame: U(0), uCam: U(new THREE.Vector3()), uVP: U(new THREE.Matrix4()), uSun: U(new THREE.Vector3(...SUN)), uSunCol: U(new THREE.Vector3(1, .87, .66).multiplyScalar(26)),
+      tShadow: U(null), uShM: U(new THREE.Matrix4()), uShP: U(new THREE.Vector4(1 / q.shadow, REACH * 2, DEEP, q.taps)), uBias: U(.035),
+      tGI0: U(null), tGI1: U(null), tNoise: U(null), uGIo: U(new THREE.Vector3()), uGIs: U(new THREE.Vector3()), tGround: U(null), uGround: U(new THREE.Vector4(GS, 0, 0, 0)),
+      uGust: U(.5), uShake: U(new THREE.Vector4()), uFill: U(new THREE.Vector3()), uTA: U(new THREE.Vector4(0, 0, 0, 1)), uTB: U(new THREE.Vector4(0, 0, 0, 0)), uRelief: U(q.relief), uVMip: U(Math.max(0, Math.log2(620 / q.wood[0] / (950 / (q.texD || q.tex))))), uGrow: U(1),
+      tMatC: U(null), tMatD: U(null), tLeafC: U(null), tLeafN: U(null), tImpC: U(null), tImpN: U(null), tPos: U(null), tNor: U(null), tChunk: U(null), tTwig: U(null),
+      uMat: U([[.95, .038, .9, 1.4], [1.3, .006, .62, 1], [.75, .04, .85, 1.3], [.6, .03, .85, 1.2], [1.5, .007, .6, 1], [.7, .032, .9, 1.3], [1.1, .03, .9, 1.2], [.8, .008, .55, .9], [.9, .032, .85, 1.2], [.4, .02, .9, 1], [1, .02, .9, 1], [1, .02, .9, 1]].map(a => new THREE.Vector4(...a))),
+      uKind: U([[.62, .66, .5, 1], [.8, .8, .66, 1.05], [.72, .74, .55, 1.05], [.72, .75, .6, 1], [1.05, 1.0, .9, 1], [1.25, 1.35, 1, .95], [.78, .8, .7, 1], [.62, .74, .6, .35], [.95, 1, 1, .18], [1.25, 1.2, 1.15, .22], [1.15, 1.25, .95, .85], [1.1, 1.25, .95, .7], [.95, .92, .9, .55], [.95, 1.1, .7, .9], [1.0, 1.05, .75, 1], [1, 1, 1, .5]].map(a => new THREE.Vector4(...a))),
+      uBody: U(Array.from({ length: 11 }, () => new THREE.Vector4())), uBodyOn: U(0), uHoles: U([]), uHoleD: U([]), tDepth: U(null), uIVP: U(new THREE.Matrix4()), uPVP: U(new THREE.Matrix4()), uRes: U(new THREE.Vector4()), uOut: U(new THREE.Vector4()), uProj: U(new THREE.Vector2()), uJit: U(new THREE.Vector2()), uReset: U(1),
+    };
+    this.quad = new THREE.BufferGeometry(); this.quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 3, -1, -1, 3]), 2));
+    this.fs = new THREE.Mesh(this.quad); this.fs.frustumCulled = false; this.fsScene = new THREE.Scene(); this.fsScene.add(this.fs);
+    this.frame = 0; this.reset = 1; this.live = { ...q };
+  }
+  mat(vs, fs, o = {}) { return new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: vs, fragmentShader: fs, uniforms: { ...this.u, ...(o.u || {}) }, defines: o.d || {}, side: o.side ?? THREE.FrontSide, depthTest: o.depth ?? true, depthWrite: o.write ?? o.depth ?? true, transparent: false }); }
+  screen(fs, u = {}, d = {}) { return this.mat(G.SCREEN_VS, fs, { u, d: { SKYZ: '0.', ...d }, depth: false }); }
+  pass(m, target, layer = 0) { this.fs.material = m; this.r.setRenderTarget(target, layer); this.r.render(this.fsScene, this.cam); }
+
+  // ---- textures -----------------------------------------------------------------------------------------------------
+  async loadTextures(progress) {
+    const gl = this.gl, q = this.q; let done = 0; const total = (MATS.length + LEAVES.length) * 2;
+    const get = async (n, size) => { const b = await (await fetch('tex/' + n)).blob(); const o = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }; if (size != 1024) { o.resizeWidth = o.resizeHeight = size; o.resizeQuality = 'high'; } let im; try { im = await createImageBitmap(b, o); if (im.width != size) throw 0; } catch { const e = new Image(); e.src = URL.createObjectURL(b); await e.decode(); const v = document.createElement('canvas'); v.width = v.height = size; v.getContext('2d').drawImage(e, 0, 0, size, size); im = v; im.close = () => {}; } progress(++done / total); return im; };
+    const arr = (size, n) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(size) + 1, gl.RGBA8, size, size, n); return t; };
+    const put = (t, l, im, size) => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); if (im instanceof Uint8Array || im instanceof Uint8ClampedArray) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(im.buffer)); else gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, im); };
+    const fin = (t, clampTo) => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); const p = (a, b) => gl.texParameteri(gl.TEXTURE_2D_ARRAY, a, b); p(gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); p(gl.TEXTURE_MAG_FILTER, gl.LINEAR); const w = clampTo ? gl.CLAMP_TO_EDGE : gl.REPEAT; p(gl.TEXTURE_WRAP_S, w); p(gl.TEXTURE_WRAP_T, w); const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an) gl.texParameterf(gl.TEXTURE_2D_ARRAY, an.TEXTURE_MAX_ANISOTROPY_EXT, q.aniso); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); return new THREE.ExternalTexture(t); };
+    const S = q.tex, mc = arr(S, MATS.length), md = arr(q.texD || S, MATS.length), lc = arr(S, LEAVES.length), ln = arr(S / 2, LEAVES.length);
+    const cv = document.createElement('canvas'), px = (im, s) => { cv.width = cv.height = s; const c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(im, 0, 0, s, s); return c.getImageData(0, 0, s, s).data; };
+    const jobs = []; MATS.forEach((m, i) => { jobs.push(async () => { const im = await get(`mat_${m}_c.jpg`, S); put(mc, i, im, S); im.close(); }, async () => { const im = await get(`mat_${m}_d.jpg`, q.texD || S); put(md, i, im, q.texD || S); im.close(); }); });
+    LEAVES.forEach((m, i) => jobs.push(async () => { const [c, d] = await Promise.all([get(`leaf_${m}_c.jpg`, S), get(`leaf_${m}_d.jpg`, S)]); const a = px(c, S), b = px(d, S); for (let k = 0; k < a.length; k += 4) a[k + 3] = b[k + 2]; put(lc, i, a, S); put(ln, i, px(d, S / 2), S / 2); c.close(); d.close(); }));
+    let k = 0; await Promise.all(Array.from({ length: 5 }, async () => { while (k < jobs.length) await jobs[k++](); }));
+    this.u.tMatC.value = fin(mc); this.u.tMatD.value = fin(md); this.u.tLeafC.value = fin(lc, 1); this.u.tLeafN.value = fin(ln, 1); this.r.resetState();
+    this.rects = await (await fetch('tex/leaves.json')).json();
+    // tiling 3D noise, four independent channels
+    const n = 64, D = new Uint8Array(n * n * n * 4), R = rng(3);
+    for (let c = 0; c < 4; c++) { const f = [4, 8, 16][0], acc = new Float32Array(n * n * n); [[4, .55], [8, .28], [16, .17]].forEach(([f, a]) => { const g = new Float32Array(f * f * f); for (let i = 0; i < g.length; i++) g[i] = R(); const s = n / f; for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const h = (p) => { const i = Math.floor(p / s), t = p / s - i; return [i % f, (i + 1) % f, t * t * (3 - 2 * t)]; }; const [x0, x1, u] = h(x), [y0, y1, v] = h(y), [z0, z1, w] = h(z), q = (a, b, c) => g[(c * f + b) * f + a], l = lerp; acc[(z * n + y) * n + x] += a * l(l(l(q(x0, y0, z0), q(x1, y0, z0), u), l(q(x0, y1, z0), q(x1, y1, z0), u), v), l(l(q(x0, y0, z1), q(x1, y0, z1), u), l(q(x0, y1, z1), q(x1, y1, z1), u), v), w); } }); for (let i = 0; i < acc.length; i++) D[i * 4 + c] = clamp((acc[i] - .5) * 1.5 + .5, 0, 1) * 255; }
+    const t = new THREE.Data3DTexture(D, n, n, n); t.format = THREE.RGBAFormat; t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.unpackAlignment = 1; t.needsUpdate = true; this.u.tNoise.value = t;
+  }
+  dataTex(a, w, h) { const t = new THREE.DataTexture(a, w, h, THREE.RGBAFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; t.onUpdate = () => { t.image.data = null; t.onUpdate = null; }; return t; }
+
+  // ---- geometry -----------------------------------------------------------------------------------------------------
+  build(F, field, W) {
+    const u = this.u, q = this.q; this.F = F; this.field = field; this.W = W;
+    u.tPos.value = this.dataTex(W.pos, W.w, W.h); u.tNor.value = this.dataTex(W.nor, W.w, W.h); u.tChunk.value = this.dataTex(W.tab, W.cw, W.ch);
+    u.uHoles.value = F.hollows.slice(0, 4).map(h => new THREE.Vector4(...h[0], h[2])); u.uHoleD.value = F.hollows.slice(0, 4).map(h => new THREE.Vector4(...h[1], h[3]));
+    // ground: height, slope, moisture
+    const g = new Uint16Array(GN * GN * 4), hf = THREE.DataUtils.toHalfFloat, cell = GS / (GN - 1);
+    for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) { const h = field.h, at = (a, b) => h[clamp(b, 0, GN - 1) * GN + clamp(a, 0, GN - 1)], dx = (at(i + 1, j) - at(i - 1, j)) / (2 * cell), dz = (at(i, j + 1) - at(i, j - 1)) / (2 * cell), l = Math.hypot(dx, 1, dz), o = (j * GN + i) * 4; g[o] = hf(at(i, j)); g[o + 1] = hf(-dx / l); g[o + 2] = hf(-dz / l); g[o + 3] = hf(1); }
+    const gt = new THREE.DataTexture(g, GN, GN, THREE.RGBAFormat, THREE.HalfFloatType); gt.minFilter = gt.magFilter = THREE.LinearFilter; gt.needsUpdate = true; u.tGround.value = gt;
+    // samples sit on the edges of the texture, so shrink the lookup by half a texel
+    u.uGround.value.x = GS * GN / (GN - 1);
+
+    // --- twigs, regrouped so each clump is contiguous and in random order (any prefix is an even thinning)
+    const n = F.twigs.length, tw = new Float32Array(2048 * Math.ceil(n * 3 / 2048) * 4); let k = 0; const R = rng(8);
+    this.clumps = F.clumps.filter(c => c.items.length).map(c => { for (let i = c.items.length - 1; i > 0; i--) { const j = R.i(i + 1); [c.items[i], c.items[j]] = [c.items[j], c.items[i]]; } const s = k; let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (const id of c.items) { const t = F.twigs[id]; tw.set([t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], R()], k * 12); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], t[a] - t[3] * .5); hi[a] = Math.max(hi[a], t[a] + t[3] * .5); } k++; } return { s, n: k - s, kind: c.kind, tree: c.tree, c: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2], R: v3.len(v3.sub(hi, lo)) / 2 + .2 }; });
+    this.tw = tw; u.tTwig.value = this.dataTex(tw, 2048, tw.length / 8192);
+    this.kinds = twigGeometry(this.rects);
+    const attr = (geo, g) => { geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(g.p), 3)); geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(g.n), 3)); geo.setAttribute('aUV', new THREE.BufferAttribute(new Float32Array(g.u), 3)); geo.setAttribute('aPiv', new THREE.BufferAttribute(new Float32Array(g.v), 4)); geo.setIndex(g.i); return geo; };
+    const inst = (geo, count, dyn) => { const g = new THREE.InstancedBufferGeometry(); for (const a in geo.attributes) g.setAttribute(a, geo.attributes[a]); g.setIndex(geo.index); const at = new THREE.InstancedBufferAttribute(new Float32Array(count), 1); if (dyn) at.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aIdx', at); g.instanceCount = 0; return g; };
+    this.kinds.forEach(K => { K.geo = K.lods.map(l => attr(new THREE.BufferGeometry(), l)); });
+    this.bakeCards();
+
+    // --- wood patches
+    const grid = (a, b) => { const p = [], ix = []; for (let j = 0; j <= b; j++) for (let i = 0; i <= a; i++) p.push(i / a, j / b); for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) { const o = j * (a + 1) + i; ix.push(o, o + 1, o + a + 1, o + 1, o + a + 2, o + a + 1); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 2)); g.setIndex(ix); return g; };
+    const L = q.wood, NC = W.chunks.length; this.patch = [grid(L[0], L[0]), grid(L[1], L[1]), grid(...q.woodMid), grid(5, 3)];
+    const add = (scene, geo, mat, before) => { const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.matrixAutoUpdate = false; if (before) m.onBeforeRender = before; scene.add(m); return m; };
+    const wm = this.mat(G.WOOD_VS, G.WOOD_FS, { side: 2 }), wf = this.mat(G.WOOD_VS, G.WOOD_FS, { u: { uRelief: U(.0) } }), ws = this.mat(G.WOOD_VS, G.NONE_FS, { d: { SHADOW: 1 } });
+    this.wood = this.patch.map((p, i) => add(this.scene, inst(p, [600, 4000, NC, NC][i], true), i < 2 ? wm : wf));
+    for (const [p, test] of [[2, c => c.r > .06], [3, c => c.r <= .06]]) { const all = inst(this.patch[p], NC); let n = 0; W.chunks.forEach((c, i) => { if (test(c)) all.attributes.aIdx.array[n++] = i; }); all.instanceCount = n; add(this.shadowScene, all, ws); }
+    this.wc = new Float32Array(NC * 6); W.chunks.forEach((c, i) => this.wc.set([...c.c, c.R, c.r, c.level], i * 6));
+
+    // --- ground rings, finest under the camera
+    const gm = (f) => this.mat(G.GROUND_VS, G.GROUND_FS, { u: { uRing: U(new THREE.Vector4(0, 0, 1, f)) } });
+    const ring = (n, inner) => { const p = [], id = new Map(), ix = [], v = (x, y) => { const k = x * 4096 + y; if (!id.has(k)) { id.set(k, p.length / 2); p.push(x / n * 2 - 1, y / n * 2 - 1); } return id.get(k); }; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const a = Math.abs((x + .5) / n * 2 - 1), b = Math.abs((y + .5) / n * 2 - 1); if (Math.max(a, b) < inner) continue; const A = v(x, y), B = v(x + 1, y), C = v(x, y + 1), D = v(x + 1, y + 1); ix.push(A, C, B, B, C, D); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 2)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(ix), 1)); return g; };
+    this.rings = [[2.4, 200, 0, 2.1], [12, 160, .185, 6], [48, 130, .235, .01], [420, 120, .1, .01]].map(([s, n, i, f]) => { const m = add(this.scene, ring(n, i), gm(f)); m.material.uniforms.uRing.value.z = s; m.step = s * 2 / n * 2; return m; });
+    // --- leaves
+    const lm = { 0: this.mat(G.LEAF_VS, G.LEAF_FS, { d: { LOD0: 1 }, side: 2 }), 1: this.mat(G.LEAF_VS, G.LEAF_FS, { side: 2 }), 2: this.mat(G.LEAF_VS, G.LEAF_FS, { d: { CARD: 1 }, side: 2 }) }, lsh = this.mat(G.LEAF_VS, G.CUT_FS, { d: { SHADOW: 1 }, side: 2 });
+    const counts = TWIGS.map((_, k) => this.clumps.reduce((s, c) => s + (c.kind == k ? c.n : 0), 0));
+    this.leaf = [0, 1, 2].map(l => this.kinds.map((K, k) => K.geo[l] ? add(this.scene, inst(K.geo[l], l == 0 ? Math.min(counts[k], 1200) : counts[k], true), l == 2 && !K.card ? lm[1] : lm[l]) : null));
+    this.kinds.forEach((K, k) => { const g = inst(K.geo[1], counts[k]); let i = 0; for (const c of this.clumps) if (c.kind == k) for (let j = 0; j < c.n; j++) g.attributes.aIdx.array[i++] = c.s + j; g.instanceCount = i; add(this.shadowScene, g, lsh); });
+
+    // --- the floor, and moss on the bark
+    { const sr = this.rects.linden, fg = floorGeometry({ ...this.rects, sorrel: [sr[0], sr[2]] }), rect = this.rects.dead.map(r => new THREE.Vector4(...r.slice(0, 4)));
+      this.floor = q.floor.map(([k, n, cell, kind, layer, tint]) => { const g = new THREE.InstancedBufferGeometry(), b = attr(new THREE.BufferGeometry(), fg[k]); for (const a in b.attributes) g.setAttribute(a, b.attributes[a]); g.setIndex(b.index); g.instanceCount = n * n; const m = add(this.scene, g, this.mat(G.SCATTER_VS, G.LEAF_FS, { side: 2, d: kind < 1.5 ? { LOD0: 1 } : {}, u: { uGrid: U(new THREE.Vector4(n, cell, n * cell * .48, kind)), uRect: U(rect), uKindI: U(new THREE.Vector4(layer, tint, 0, 0)) } })); m.reach = n * cell * .5; return m; });
+      const T = q.tufts, R = rng(9), p = [], bl = [], ix = []; for (let i = 0; i < T; i++) { const u = R(), v = R(), a = R(), h = R(); for (let j = 0; j < 3; j++) { const o = p.length / 4; for (const [x, y] of [[-1, 0], [1, 0], [0, 1]]) { p.push(u, v, a, h); bl.push(x, y, j); } ix.push(o, o + 1, o + 2); } }
+      const w0 = this.wood[0].geometry, tg = new THREE.InstancedBufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 4)); tg.setAttribute('aBlade', new THREE.BufferAttribute(new Float32Array(bl), 3)); tg.setAttribute('aIdx', w0.attributes.aIdx); tg.setIndex(ix); tg.instanceCount = 0; this.tufts = add(this.scene, tg, this.mat(G.TUFT_VS, G.LEAF_FS, { side: 2 })); }
+
+    { const lf = attr(new THREE.BufferGeometry(), floorGeometry({ ...this.rects, sorrel: [this.rects.linden[0], this.rects.linden[2]] }).leaf), g = new THREE.InstancedBufferGeometry(); for (const a in lf.attributes) g.setAttribute(a, lf.attributes[a]); g.setIndex(lf.index); g.instanceCount = 16; add(this.scene, g, this.mat(G.FALL_VS, G.LEAF_FS, { side: 2, u: { uRect: U(this.rects.dead.map(r => new THREE.Vector4(...r.slice(0, 4)))), uKindI: U(new THREE.Vector4(8, 12, 0, 0)) } })); }
+
+    { const f = fungi(); [f.bracket, f.mushroom].forEach((m, k) => { const L = F.props.filter(p => p.kind == k), g = new THREE.InstancedBufferGeometry(), A = new Float32Array(L.length * 4), B = new Float32Array(L.length * 4); L.forEach((p, i) => { A.set([...p.p, p.s], i * 4); B.set([...p.n, p.a], i * 4); }); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(m.p), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(m.n), 3)); g.setAttribute('aCol', new THREE.BufferAttribute(new Float32Array(m.c), 3)); g.setAttribute('aP', new THREE.InstancedBufferAttribute(A, 4)); g.setAttribute('aN', new THREE.InstancedBufferAttribute(B, 4)); g.setIndex(m.ix); g.instanceCount = L.length; const d = { d: { BRACKET: k == 0 ? 1 : 0 }, side: 2 }; add(this.scene, g, this.mat(G.PROP_VS, G.PROP_FS, d)); add(this.shadowScene, g, this.mat(G.PROP_VS, G.NONE_FS, d)); }); }
+
+    // --- the forest beyond: thinned copies of the hero trees close by, photographs of them farther out
+    const FR = rng(77), find = (k) => F.trees.find(t => t.key == k), names = ['beech', 'oak', 'beech2', 'spruce', 'linden', 'horn', 'plane', 'pine', 'lichen', 'birch', 'hazel'], protos = this.protos = names.map(find), mixK = [0, 0, 0, 2, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 1]; this.copies = []; this.shade = []; this.bills = [];
+    const spots = F.trees.filter(t => t.key != 'floor' && t.key != 'log').map(t => [t.base[0], t.base[2]]);
+    for (let i = 0; i < 16000; i++) {
+      const a = FR() * TAU, r = 24 + 72 * Math.pow(FR(), .6), x = Math.cos(a) * r, z = Math.sin(a) * r, bush = FR() < .3, gap = r > 60 ? 3.5 : bush ? 3.4 : 4.6; if (spots.some(s => Math.hypot(s[0] - x, s[1] - z) < gap)) continue; spots.push([x, z]);
+      const pi = bush ? 10 : mixK[FR.i(mixK.length)], t = protos[pi], c = { t, pi, x, z, r, y: field.ground(x, z) - .1, rot: FR() * TAU, s: bush ? FR.r(.7, 1.3) : pi < 1 || pi == 3 || pi == 4 ? FR.r(.68, .92) : FR.r(.9, 1.2) };
+      if (r < 36 && this.copies.length < q.copies) this.copies.push(c); else { this.bills.push(c); if (r < 54) this.shade.push(c); c.rot = 0; }
+    }
+    for (let i = 0; i < 1100; i++) { const a = FR() * TAU, r = 90 + 240 * Math.pow(FR(), 1.4), pi = mixK[FR.i(mixK.length - 1)], s = FR.r(.9, 1.2); this.bills.push({ t: protos[pi], pi, x: Math.cos(a) * r, z: Math.sin(a) * r, r, y: -FR.r(1, 5), rot: 0, s }); }
+    const farGeo = new Map(); for (const t of protos) {
+      const w = []; W.chunks.forEach((c, i) => { if (c.tree == t.id && c.r > q.farWood) w.push(i); }); const ws2 = w.filter(i => W.chunks[i].r > .035), gs = inst(this.patch[3], ws2.length); gs.attributes.aIdx.array.set(ws2); gs.instanceCount = ws2.length; const gw = inst(this.patch[3], w.length); gw.attributes.aIdx.array.set(w); gw.instanceCount = w.length;
+      const by = new Map(); for (const c of this.clumps) if (c.tree == t.id && this.kinds[c.kind].card) { if (!by.has(c.kind)) by.set(c.kind, []); const m = Math.max(1, Math.round(c.n * q.farLeaf)); for (let j = 0; j < m; j++) by.get(c.kind).push(c.s + j); }
+      const gl = [...by].map(([kind, ids]) => { const g = inst(this.kinds[kind].geo[2], ids.length); g.attributes.aIdx.array.set(ids); g.instanceCount = ids.length; return { g, kind }; }); farGeo.set(t.id, { gw, gl, gs });
+    }
+    const fw = this.mat(G.WOOD_VS, G.WOOD_FS, { u: { uTA: U(new THREE.Vector4()), uTB: U(new THREE.Vector4()), uRelief: U(0) } }), fl = this.mat(G.LEAF_VS, G.LEAF_FS, { d: { CARD: 1 }, side: 2, u: { uTA: fw.uniforms.uTA, uTB: fw.uniforms.uTB, uGrow: U(1 / Math.sqrt(q.farLeaf) * .92) } });
+    const fsw = this.mat(G.WOOD_VS, G.NONE_FS, { d: { SHADOW: 1 }, u: { uTA: fw.uniforms.uTA, uTB: fw.uniforms.uTB } }), cut = G.CUT_FS.replace('tLeafC', 'tImpC').replace('texture(tLeafC', 'texture(tImpC'), fsl = this.mat(G.LEAF_VS, cut, { d: { SHADOW: 1 }, side: 2, u: fl.uniforms });
+    for (const c of this.copies) { const g = farGeo.get(c.t.id), set = function (r, s, cam, geo, m) { m.uniforms.uTA.value.set(...c.t.base, c.s); m.uniforms.uTB.value.set(c.x, c.y, c.z, c.rot); m.uniformsNeedUpdate = true; }; c.meshes = [add(this.scene, g.gw, fw, set), ...g.gl.map(l => add(this.scene, l.g, fl, set))]; add(this.shadowScene, g.gs, fsw, set); g.gl.forEach(l => add(this.shadowScene, l.g, fsl, set)); c.R = c.t.H * .62; }
+    for (const c of this.shade) { const g = farGeo.get(c.t.id), set = (r, s, cam, geo, m) => { m.uniforms.uTA.value.set(...c.t.base, c.s); m.uniforms.uTB.value.set(c.x, c.y, c.z, c.rot); m.uniformsNeedUpdate = true; }; add(this.shadowScene, g.gs, fsw, set); g.gl.forEach(l => add(this.shadowScene, l.g, fsl, set)); }
+    { // instanced photographs, nearest first
+      const [tw, th, nv] = q.photo, B = this.bills.sort((a, b) => a.r - b.r), g = new THREE.InstancedBufferGeometry(), P = new Float32Array(B.length * 4), I = new Float32Array(B.length * 4); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 2)); g.setIndex([0, 1, 2, 1, 3, 2]);
+      B.forEach((c, i) => { P.set([c.x, c.y, c.z, c.s], i * 4); I.set([c.pi, FR() < .5 ? 1 : -1, FR(), 0], i * 4); }); g.setAttribute('aPos', new THREE.InstancedBufferAttribute(P, 4)); g.setAttribute('aInf', new THREE.InstancedBufferAttribute(I, 4)); g.instanceCount = B.length;
+      this.photos = new THREE.WebGLArrayRenderTarget(tw, th, protos.length * nv, { depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
+      this.dims = protos.map(t => { let w = 0, h = 0; for (const c of this.clumps) if (c.tree == t.id) { w = Math.max(w, Math.hypot(c.c[0] - t.base[0], c.c[2] - t.base[2]) + c.R + .25); h = Math.max(h, c.c[1] + c.R - t.base[1]); } return new THREE.Vector4(w, h + .6, 0, 0); }); while (this.dims.length < 16) this.dims.push(new THREE.Vector4());
+      add(this.scene, g, this.mat(G.BILL_VS, G.BILL_FS, { side: 2, u: { tTrees: U(this.photos.texture), uDim: U(this.dims), uViews: U(nv) } }));
+      const p = [], ix = [], A = 180, C = 90; for (let j = 0; j <= C; j++) for (let i = 0; i <= A; i++) p.push(i / A, j / C); for (let j = 0; j < C; j++) for (let i = 0; i < A; i++) { const o = j * (A + 1) + i; ix.push(o, o + A + 1, o + 1, o + 1, o + A + 1, o + A + 2); } const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 2)); fg.setIndex(ix); add(this.scene, fg, this.mat(G.FAR_VS, G.FAR_FS, { side: 2 }));
+    }
+    this.sky = add(this.scene, this.quad, this.mat(G.SCREEN_VS, G.SKY_FS, { d: { SKYZ: '1.' }, write: false })); this.sky.material.depthFunc = THREE.LessEqualDepth;
+    { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 2)); g.setIndex([0, 1, 2, 1, 3, 2]); g.instanceCount = q.motes; const m = this.mat(G.MOTE_VS, G.MOTE_FS, { d: { MIDGE: '130.' }, write: false, u: { uPx: U(new THREE.Vector2()), uRes2: U(new THREE.Vector2()) } }); m.blending = THREE.CustomBlending; m.blendSrc = m.blendDst = THREE.OneFactor; m.blendSrcAlpha = THREE.ZeroFactor; m.blendDstAlpha = THREE.OneFactor; m.transparent = true; this.motes = add(this.scene, g, m); }
+  }
+
+  bakeCards() {
+    const S = 512, n = TWIGS.length, mk = () => { const t = new THREE.WebGLArrayRenderTarget(S, S, n, { depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, type: THREE.UnsignedByteType, format: THREE.RGBAFormat }); t.texture.anisotropy = 4; return t; };
+    const a = mk(), b = mk(), m = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: G.BAKE_VS, fragmentShader: G.BAKE_FS, uniforms: { tLeafC: this.u.tLeafC, uBox: U(new THREE.Vector4()), uPass: U(0) }, side: 2 }), sc = new THREE.Scene(), me = new THREE.Mesh(this.quad, m); me.frustumCulled = false; sc.add(me); this.r.setClearColor(0, 0);
+    this.kinds.forEach((K, i) => { if (!K.card) return; me.geometry = K.geo[K.name == 'spruce' || K.name == 'pine' ? 1 : 0]; m.uniforms.uBox.value.set(...K.box);[a, b].forEach((t, p) => { m.uniforms.uPass.value = p; m.uniformsNeedUpdate = true; this.r.setRenderTarget(t, i); this.r.clear(); this.r.render(sc, this.cam); }); });
+    this.r.setRenderTarget(null); this.u.tImpC.value = a.texture; this.u.tImpN.value = b.texture;
+  }
+
+  // ---- light --------------------------------------------------------------------------------------------------------
+  async bakeLight(rest) {
+    const u = this.u, r = this.r, q = this.q, c = new THREE.Vector3(0, 9, 0), S = new THREE.Vector3(...SUN), eye = c.clone().addScaledVector(S, DEEP / 2), view = new THREE.Matrix4().lookAt(eye, c, new THREE.Vector3(0, 1, 0)).setPosition(eye).invert(), P = new THREE.Matrix4().makeOrthographic(-REACH, REACH, REACH, -REACH, 0, DEEP), VP = P.multiply(view);
+    const t = new THREE.WebGLRenderTarget(q.shadow, q.shadow, { format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthTexture: new THREE.DepthTexture(q.shadow, q.shadow, THREE.UnsignedIntType) });
+    t.depthTexture.minFilter = t.depthTexture.magFilter = THREE.NearestFilter;
+    const save = u.uVP.value; u.uVP.value = VP; r.setRenderTarget(t); r.clear(); r.render(this.shadowScene, this.cam); u.uVP.value = save; this.gl.flush(); await rest();
+    u.tShadow.value = t.depthTexture; u.uShM.value.copy(new THREE.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1).multiply(VP));
+    // Voxel forest: leaf and wood density on a coarse grid, then sky and sun gathered through it, with bounces.
+    const N = [68, 34, 68], size = [100, 48, 100], org = [-50, -4, -50], cell = size.map((s, i) => s / N[i]), V = new Float32Array(N[0] * N[1] * N[2] * 2), vol = cell[0] * cell[1] * cell[2];
+    const put = (x, y, z, k, a) => { const i = Math.floor((x - org[0]) / cell[0]), j = Math.floor((y - org[1]) / cell[1]), l = Math.floor((z - org[2]) / cell[2]); if (i >= 0 && j >= 0 && l >= 0 && i < N[0] && j < N[1] && l < N[2]) V[((l * N[1] + j) * N[0] + i) * 2 + k] += a / vol; };
+    const areas = this.kinds.map(k => k.area), tw = this.tw, W = this.W;
+    const splat = (f, only) => { for (const c of this.clumps) if (!only || c.tree == only.id) for (let j = 0; j < c.n; j++) { const o = (c.s + j) * 12, p = f([tw[o], tw[o + 1], tw[o + 2]]); put(p[0], p[1], p[2], 0, areas[tw[o + 10]] * tw[o + 3] * tw[o + 3]); } for (const c of W.chunks) if (!only || c.tree == only.id) { const p = f(c.c); put(p[0], p[1], p[2], 1, Math.min(.5, c.r * c.R * (c.cols == c.N ? 2 : 1.2))); } };
+    splat(p => p); for (const c of [...this.copies, ...this.shade]) { const co = Math.cos(c.rot), si = Math.sin(c.rot), b = c.t.base; splat(p => { const x = (p[0] - b[0]) * c.s, y = (p[1] - b[1]) * c.s, z = (p[2] - b[2]) * c.s; return [co * x + si * z + c.x, y + c.y, co * z - si * x + c.z]; }, c.t); }
+    const D = new Uint16Array(N[0] * N[1] * N[2] * 2), hf = THREE.DataUtils.toHalfFloat; for (let i = 0; i < V.length; i++) D[i] = hf(Math.min(V[i], 30));
+    const vt = new THREE.Data3DTexture(D, ...N); vt.format = THREE.RGFormat; vt.type = THREE.HalfFloatType; vt.minFilter = vt.magFilter = THREE.LinearFilter; vt.unpackAlignment = 1; vt.needsUpdate = true;
+    u.uGIo.value.set(...org); u.uGIs.value.set(1 / size[0], 1 / size[1], 1 / size[2]);
+    const mk = () => { const t = new THREE.WebGL3DRenderTarget(...N, { depthBuffer: false, type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); return t; };
+    const sv = mk(), a0 = mk(), a1 = mk(), b0 = mk(), each = async (m, t) => { for (let z = 0; z < N[2]; z++) { m.uniforms.uZ.value = (z + .5) / N[2]; m.uniformsNeedUpdate = true; this.pass(m, t, z); if (z % 9 == 8) { this.gl.flush(); await rest(); } } };
+    await each(this.screen(G.SUNVOX_FS, { tVox: U(vt), uZ: U(0) }), sv);
+    const gi = this.screen(G.GI_FS, { tVox: U(vt), tSunV: U(sv.texture), tPrev: U(a0.texture), uZ: U(0), uOut: U(0), uBounce: U(0), uGroundY: U(.35) });
+    await each(gi, b0); gi.uniforms.uBounce.value = 1; gi.uniforms.tPrev.value = b0.texture; await each(gi, a0); gi.uniforms.tPrev.value = a0.texture; await each(gi, b0); gi.uniforms.tPrev.value = b0.texture; await each(gi, a0); gi.uniforms.uOut.value = 1; await each(gi, a1);
+    u.tGI0.value = a0.texture; u.tGI1.value = a1.texture; sv.dispose(); b0.dispose(); vt.dispose(); r.setRenderTarget(null);
+  }
+
+  // Portraits of the near trees for the distance, lit by the finished light.
+  async bakePhotos(rest) {
+    const [tw, th, nv] = this.q.photo, u = this.u, W = this.W, sc = new THREE.Scene(), nc = Math.max(...this.protos.map(t => W.chunks.filter(c => c.tree == t.id).length)), keep = { vp: u.uVP.value, cam: u.uCam.value.clone(), g: u.uGust.value };
+    const mk = (geo, n, mat) => { const g = new THREE.InstancedBufferGeometry(); for (const a in geo.attributes) g.setAttribute(a, geo.attributes[a]); g.setIndex(geo.index); g.setAttribute('aIdx', new THREE.InstancedBufferAttribute(new Float32Array(n), 1)); const m = new THREE.Mesh(g, mat); m.frustumCulled = false; sc.add(m); return m; };
+    const enc = (f) => f.replace(/o = shade\(s, (.*)\);\s*}$/, 'o = shade(s, $1); o = vec4(sqrt(min(o.rgb, vec3(6.))/6.), 1.); }');
+    const wood = mk(this.patch[3], nc, this.mat(G.WOOD_VS, enc(G.WOOD_FS), { u: { uRelief: U(0) } })), cap = Math.max(...this.protos.map(t => this.clumps.reduce((s, c) => s + (c.tree == t.id ? c.n : 0), 0))), leaf = mk(this.kinds[0].geo[2], cap, this.mat(G.LEAF_VS, enc(G.LEAF_FS), { side: 2, d: { CARD: 1 } })); u.uGust.value = 0; this.r.setClearColor(0, 0);
+    for (let i = 0; i < this.protos.length; i++) { const t = this.protos[i];
+      let n = 0; W.chunks.forEach((c, k) => { if (c.tree == t.id && c.r > .006) wood.geometry.attributes.aIdx.array[n++] = k; }); wood.geometry.instanceCount = n; wood.geometry.attributes.aIdx.needsUpdate = true; n = 0; let kind = 0;
+      for (const c of this.clumps) if (c.tree == t.id && this.kinds[c.kind].card) { kind = c.kind; for (let j = 0; j < c.n; j++) leaf.geometry.attributes.aIdx.array[n++] = c.s + j; } const kg = this.kinds[kind].geo[2]; for (const a in kg.attributes) leaf.geometry.setAttribute(a, kg.attributes[a]); leaf.geometry.setIndex(kg.index); leaf.geometry.instanceCount = n; leaf.geometry.attributes.aIdx.needsUpdate = true;
+      const d = this.dims[i]; for (let v = 0; v < nv; v++) { const a = v / nv * TAU, dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), mid = new THREE.Vector3(t.base[0], t.base[1] - .7 + d.y / 2, t.base[2]), eye = mid.clone().addScaledVector(dir, 40), view = new THREE.Matrix4().lookAt(eye, mid, new THREE.Vector3(0, 1, 0)).setPosition(eye).invert(); u.uVP.value = new THREE.Matrix4().makeOrthographic(-d.x, d.x, d.y / 2, -d.y / 2, 1, 80).multiply(view); u.uCam.value.copy(eye); u.uFrame.value = v * 7; this.r.setRenderTarget(this.photos, i * nv + v); this.r.clear(); this.r.render(sc, this.cam); if (v % 2) { this.gl.flush(); await rest(); } }
+    }
+    u.uVP.value = keep.vp; u.uCam.value.copy(keep.cam); u.uGust.value = keep.g; this.r.setRenderTarget(null);
+  }
+
+  // ---- targets ------------------------------------------------------------------------------------------------------
+  resize(w, h, scale) {
+    this.outW = w; this.outH = h; this.scale = scale; const rw = Math.max(16, Math.round(w * scale)), rh = Math.max(16, Math.round(h * scale)), H = THREE.HalfFloatType, N = THREE.NearestFilter, Li = THREE.LinearFilter; this.rw = rw; this.rh = rh;
+    for (const k of ['tMain', 'tHalfT', 'tComp', 'hA', 'hB', ...(this.bl || []).map((_, i) => i)]) if (typeof k == 'string') this[k]?.dispose(); (this.bl || []).forEach(t => t.dispose()); (this.bu || []).forEach(t => t.dispose());
+    const rt = (w, h, f = Li, o = {}) => new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), { type: H, format: THREE.RGBAFormat, minFilter: f, magFilter: f, depthBuffer: false, ...o });
+    this.tMain = rt(rw, rh, N, { depthBuffer: true, depthTexture: new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType) }); this.tHalfT = rt(Math.ceil(rw / 2), Math.ceil(rh / 2), N); this.tComp = rt(rw, rh, N); this.hA = rt(w, h); this.hB = rt(w, h);
+    this.bl = []; this.bu = []; let bw = w >> 1, bh = h >> 1; for (let i = 0; i < 6 && Math.min(bw, bh) > 4; i++) { this.bl.push(rt(bw, bh)); this.bu.push(rt(bw, bh)); bw >>= 1; bh >>= 1; }
+    this.eA ??= rt(1, 1, N); this.eB ??= rt(1, 1, N); this.r.setSize(w, h, false); this.reset = 1;
+    if (!this.m) { const S = (f, u) => this.screen(f, u); this.m = { half: S(G.HALF_FS, { uSteps: U(this.q.shafts), uAO: U(this.q.ao) }), comp: S(G.COMP_FS, { tColor: U(null), tHalf: U(null), uFog: U(.0068) }), taa: S(G.TAA_FS, { tCur: U(null), tHist: U(null) }), down: S(G.DOWN_FS, { t: U(null), uPx: U(new THREE.Vector2()), uFirst: U(0) }), up: S(G.UP_FS, { t: U(null), tB: U(null), uPx: U(new THREE.Vector2()), uK: U(.6) }), expo: S(G.EXPO_FS, { t: U(null), tPrev: U(null), uDt: U(.016) }), fin: S(G.FINAL_FS, { t: U(null), tBloom: U(null), tExpo: U(null), uFade: U(1), uExp: U(1), uBlur: U(0) }) }; }
+  }
+
+  setScale(scale) { this.scale = scale; const rw = Math.max(16, Math.round(this.outW * scale)), rh = Math.max(16, Math.round(this.outH * scale)); this.rw = rw; this.rh = rh; this.tMain.setSize(rw, rh); this.tHalfT.setSize(Math.ceil(rw / 2), Math.ceil(rh / 2)); this.tComp.setSize(rw, rh); }
+  // ---- what to draw -------------------------------------------------------------------------------------------------
+  cull(cam, fwd, planes) {
+    const wc = this.wc, n = wc.length / 6, W = this.wood.map(m => m.geometry.attributes.aIdx.array), cnt = [0, 0, 0, 0], q = this.live, cx = cam[0], cy = cam[1], cz = cam[2], P = planes, lod0 = q.near, cap0 = W[0].length, cap1 = W[1].length, thin = q.thin;
+    const out = (x, y, z, r) => { for (let i = 0; i < 20; i += 4) if (P[i] * x + P[i + 1] * y + P[i + 2] * z + P[i + 3] < -r) return true; return false; };
+    for (let i = 0, o = 0; i < n; i++, o += 6) { const x = wc[o], y = wc[o + 1], z = wc[o + 2], R = wc[o + 3], dx = x - cx, dy = y - cy, dz = z - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) - R, r = wc[o + 4]; if (d > 1 && r < d * thin) continue; if (d > .3 && out(x, y, z, R + .06)) continue; let l = d < lod0 ? 0 : d < 3.4 ? 1 : d < 11 || r > .16 ? 2 : 3; if (l == 0 && (cnt[0] >= cap0 || r < .006)) l = 1; if (l == 1 && cnt[1] >= cap1) l = 2; W[l][cnt[l]++] = i; }
+    this.wood.forEach((m, i) => this.flush(m, cnt[i])); this.tufts.geometry.instanceCount = cnt[0]; this.tufts.visible = cnt[0] > 0;
+    const alt = cy - this.field.ground(cx, cz); for (const m of this.floor) m.visible = alt < m.reach * .9;
+    const LF = this.leaf, K = this.kinds, c3 = [0, 1, 2].map(() => new Uint32Array(K.length)), tw = this.tw, n0 = q.leaf0, n1 = q.leaf1;
+    for (const c of this.clumps) {
+      const dx = c.c[0] - cx, dy = c.c[1] - cy, dz = c.c[2] - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) - c.R; if (d > .2 && out(c.c[0], c.c[1], c.c[2], c.R)) continue; const k = c.kind;
+      if (d < n0 + .01) { for (let j = 0; j < c.n; j++) { const o = (c.s + j) * 12, e = Math.hypot(tw[o] - cx, tw[o + 1] - cy, tw[o + 2] - cz) - tw[o + 3] * .5; let l = e < n0 ? 0 : 1; const A = LF[l][k].geometry.attributes.aIdx.array; if (l == 0 && c3[0][k] >= A.length) l = 1; LF[l][k].geometry.attributes.aIdx.array[c3[l][k]++] = c.s + j; } }
+      else { const l = d < n1 || !LF[2][k] ? 1 : 2, A = LF[l][k].geometry.attributes.aIdx.array; let a = c3[l][k]; const m = l == 2 && d > q.thinLeaf ? Math.max(1, Math.round(c.n * .62)) : c.n; for (let j = 0; j < m; j++) A[a++] = c.s + j; c3[l][k] = a; }
+    }
+    LF.forEach((row, l) => row.forEach((m, k) => m && this.flush(m, c3[l][k]))); this.nearLeaves = c3[0].reduce((a, b) => a + b, 0);
+    for (const c of this.copies) { const v = !out(c.x, c.y + c.t.H * .45, c.z, c.R); for (const m of c.meshes) m.visible = v; }
+    for (const m of this.rings) { const s = m.step, v = m.material.uniforms.uRing.value; { v.x = Math.round(cx / s) * s; v.y = Math.round(cz / s) * s; } }
+    this.rings[0].visible = this.rings[1].visible = true;
+  }
+  flush(m, n) { const g = m.geometry, a = g.attributes.aIdx; m.visible = n > 0; g.instanceCount = n; if (n) { a.clearUpdateRanges(); a.addUpdateRange(0, n); a.needsUpdate = true; } }
+
+  // cam: {p, f, up, fov(vertical, radians)}
+  render(cam, dt, time) {
+    const u = this.u, r = this.r, m = this.m, f = this.frame++; r.info.reset();
+    const asp = this.outW / this.outH, th = Math.tan(cam.fov / 2), P = new THREE.Matrix4().makePerspective(-th * asp * .016, th * asp * .016, th * .016, -th * .016, .016, 2600);
+    const e = new THREE.Vector3(...cam.p), view = new THREE.Matrix4().lookAt(e, e.clone().add(new THREE.Vector3(...cam.f)), new THREE.Vector3(...cam.up)).setPosition(e).invert(), VP = new THREE.Matrix4().multiplyMatrices(P, view);
+    const hal = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; }, ph = this.q.phases, jx = hal(f % ph + 1, 2) - .5, jy = hal(f % ph + 1, 3) - .5;
+    const J = P.clone(); J.elements[8] -= jx * 2 / this.rw * 1; J.elements[9] -= jy * 2 / this.rh * 1; const JVP = new THREE.Matrix4().multiplyMatrices(J, view);
+    const pl = [], el = VP.elements, row = (i) => [el[i], el[i + 4], el[i + 8], el[i + 12]], w = row(3); for (const [i, s] of [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1]]) { const a = row(i), q = w.map((x, k) => x + s * a[k]), l = Math.hypot(q[0], q[1], q[2]); pl.push(...q.map(x => x / l)); }
+    this.cull(cam.p, cam.f, pl);
+    u.uTime.value = time; u.uFrame.value = f; u.uCam.value.set(...cam.p); u.uVP.value.copy(JVP); u.uIVP.value.copy(JVP).invert(); u.uRes.value.set(this.rw, this.rh, 1 / this.rw, 1 / this.rh); u.uOut.value.set(this.outW, this.outH, 1 / this.outW, 1 / this.outH); u.uProj.value.set(1 / (th * asp), 1 / th); u.uJit.value.set(jx, jy); u.uReset.value = this.reset;
+    this.motes.material.uniforms.uPx.value.set(1, this.rh / th * .5); this.motes.material.uniforms.uRes2.value.set(this.rw, this.rh); u.tDepth.value = null; r.setRenderTarget(this.tMain); r.setClearColor(0, 0); r.clear(); r.render(this.scene, this.cam); this.stats = { calls: r.info.render.calls, tris: r.info.render.triangles };
+    u.tDepth.value = this.tMain.depthTexture; this.pass(m.half, this.tHalfT);
+    m.comp.uniforms.tColor.value = this.tMain.texture; m.comp.uniforms.tHalf.value = this.tHalfT.texture; this.pass(m.comp, this.tComp);
+    // the jittered inverse maps this frame's depth; history was drawn without jitter
+    const un = u.uIVP.value; m.taa.uniforms.tCur.value = this.tComp.texture; m.taa.uniforms.tHist.value = this.hA.texture; u.uIVP.value = new THREE.Matrix4().copy(VP).invert(); this.pass(m.taa, this.hB); u.uIVP.value = un;[this.hA, this.hB] = [this.hB, this.hA]; u.uPVP.value.copy(VP);
+    let src = this.hA; this.bl.forEach((t, i) => { m.down.uniforms.t.value = src.texture; m.down.uniforms.uPx.value.set(1 / src.width, 1 / src.height); m.down.uniforms.uFirst.value = i == 0 ? 1 : 0; this.pass(m.down, t); src = t; });
+    for (let i = this.bl.length - 2; i >= 0; i--) { m.up.uniforms.t.value = src.texture; m.up.uniforms.tB.value = this.bl[i].texture; m.up.uniforms.uPx.value.set(1 / src.width, 1 / src.height); this.pass(m.up, this.bu[i]); src = this.bu[i]; }
+    m.expo.uniforms.t.value = this.bl[Math.min(3, this.bl.length - 1)].texture; m.expo.uniforms.tPrev.value = this.eA.texture; m.expo.uniforms.uDt.value = dt; this.pass(m.expo, this.eB);[this.eA, this.eB] = [this.eB, this.eA];
+    m.fin.uniforms.t.value = this.hA.texture; m.fin.uniforms.tBloom.value = this.bu[0].texture; m.fin.uniforms.tExpo.value = this.eA.texture; u.uRes.value.set(this.outW, this.outH, 1 / this.outW, 1 / this.outH); this.pass(m.fin, null); this.reset = 0;
+  }
+}
