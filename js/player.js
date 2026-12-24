@@ -5,7 +5,7 @@ const EYE = .088, REACH = 8, G = 6.2, LIMIT = 31;
 
 export class Player {
   constructor(field) {
-    this.f = field; this.p = [0, 0, 0]; this.n = [0, 1, 0]; this.fwd = [0, 0, -1]; this.pitch = 0; this.v = [0, 0, 0]; this.air = false; this.airT = 0; this.phase = 0; this.eye = [0, 0, 0]; this.speed = 0; this.flex = 0; this.x = 0; this.xv = 0; this.dip = 0; this.dipV = 0; this.aim = null; this.aimT = 0; this.on = { step() {}, leap() {}, land() {} }; this.g = [0, 1, 0]; this.r = 1; this.shakeAt = [0, 0, 0]; this.view = { p: [0, 0, 0], f: [0, 0, -1], up: UP, fov: 1.2 }; this.fov = 1.2; this.motion = .7; this.g8 = { mode: 'bound', phi: 0, stride: .5, moving: 0, arc: 0, nod: 0, roll: 0, still: 0 };
+    this.f = field; this.p = [0, 0, 0]; this.n = [0, 1, 0]; this.fwd = [0, 0, -1]; this.pitch = 0; this.v = [0, 0, 0]; this.air = false; this.airT = 0; this.phase = 0; this.eye = [0, 0, 0]; this.speed = 0; this.flex = 0; this.x = 0; this.xv = 0; this.dip = 0; this.dipV = 0; this.aim = null; this.aimT = 0; this.on = { step() {}, leap() {}, land() {} }; this.g = [0, 1, 0]; this.r = 1; this.shakeAt = [0, 0, 0]; this.view = { p: [0, 0, 0], f: [0, 0, -1], up: UP, fov: 1.2 }; this.fov = 1.2; this.motion = .7; this.raise = 0; this.lift = null; this.g8 = { mode: 'bound', phi: 0, stride: .5, moving: 0, arc: 0, nod: 0, roll: 0, still: 0 };
   }
   // Put the squirrel on the nearest surface to p, facing d.
   place(p, d, pitch = 0) {
@@ -88,7 +88,8 @@ export class Player {
     this.sense(); this.xv -= imp * .16 * this.flex; this.dipV -= imp * .16; this.v = mul(this.v, .18); this.shakeAt = this.p.slice(); this.on.land(imp, this.r, this.flex, this.branch); this.goal = null;
   }
   camera(dt, wind) {
-    const G = this.g8, sp = Math.min(1, this.speed / 3) * (this.air ? 0 : 1), h = EYE + this.dip * .5 + (this.air ? 0 : G.arc), w = wind(this.p, this.flex);
+    this.raise += ((this.air || this.branch < 0 || !this.lift ? 0 : this.lift(this.branch, this.r)) - this.raise) * (1 - Math.exp(-dt * 5));
+    const G = this.g8, sp = Math.min(1, this.speed / 3) * (this.air ? 0 : 1), h = EYE + this.raise + this.dip * .5 + (this.air ? 0 : G.arc), w = wind(this.p, this.flex);
     if (this.air) { G.arc *= Math.exp(-dt * 12); G.nod *= Math.exp(-dt * 6); G.roll *= Math.exp(-dt * 6); G.phi = 0; }
     let e = mad(this.p, this.air ? this.n : this.n, h); e = add(e, w); e[1] += this.x * this.flex;
     const k = this.air ? 1 - Math.exp(-dt * 40) : 1 - Math.exp(-dt * 34); this.eye = mix(this.eye, e, k); if (len(sub(this.eye, e)) > .5) this.eye = e;

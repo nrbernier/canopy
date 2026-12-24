@@ -23,7 +23,7 @@ export function sculpt(F, field, from, to, pos, nor, off, tick) {
         const a = j / N * TAU, c = Math.cos(a), s = Math.sin(a), d = [X[0] * c + Y[0] * s, X[1] * c + Y[1] * s, X[2] * c + Y[2] * s]; let q = r * .97;
         if (fitR) {
           q = r * .8; let e = field.sd(p[0] + d[0] * q, p[1] + d[1] * q, p[2] + d[2] * q); if (e > 0) q = r * .3;
-          for (let k = 0; k < 9; k++) { if (k || q < r * .5) e = field.sd(p[0] + d[0] * q, p[1] + d[1] * q, p[2] + d[2] * q); if (e > -.0012) break; q -= e * .97; if (q > rlim) { q = rlim; break; } }
+          for (let k = 0; k < 9; k++) { if (k || q < r * .5) e = field.sd(p[0] + d[0] * q, p[1] + d[1] * q, p[2] + d[2] * q); if (e > -.0012 && (e < .0015 || !k)) break; q -= e * .97; if (q > rlim) { q = rlim; break; } }   // deep inside blended wood the field overstates the distance: step back when overshooting
         }
         let own = true; if (fitR && q > r * .5) { field.wood(p[0] + d[0] * q, p[1] + d[1] * q, p[2] + d[2] * q); const nr = field.near; if (nr.branch >= 0 && nr.branch != b.id) { const k = Math.min(.26, Math.min(r, nr.r) * 1.3); const dive = q - r - nr.q - .45 * k - .006; if (dive > 0) q = Math.max(q - dive * 1.3, Math.min(q, r * .9)); } }
         const o = (b.base - off + i * N + j) * 4, x = p[0] + d[0] * q, y = p[1] + d[1] * q, z = p[2] + d[2] * q; pos[o] = x; pos[o + 1] = y; pos[o + 2] = z; pos[o + 3] = r;

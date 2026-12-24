@@ -37,9 +37,13 @@ float sunAt(vec3 P, vec3 N, float r){
 }
 #ifdef NOBODY
 float bodyShade(vec3 P){ return 1.; }
+float pawShade(vec3 P){ return 1.; }
 #else
-uniform vec4 uBody[11]; uniform float uBodyOn;
-float bodyShade(vec3 P){ vec3 q = P - uCam; if (uBodyOn < .5 || dot(q, q) > 2.6) return 1.; float b = 1.; for (int i = 0; i < 11; i++){ vec3 k = uBody[i].xyz - P; float t = dot(k, uSun); if (t > 0.){ float r = uBody[i].w, d2 = dot(k, k) - t*t, pn = t*.03 + .0015; b *= smoothstep(max(r*.86 - pn, 0.)*max(r*.86 - pn, 0.), (r*1.1 + pn)*(r*1.1 + pn), d2); } } return mix(.15, 1., b); }   // fur edges and bright ground around us keep it from going black
+uniform vec4 uBody[11], uSleeve[4]; uniform float uBodyOn;
+// our forearms: a soft shadow from the sun, and less light where a paw rests
+float sleeve(vec3 P, vec4 a, vec4 b){ vec3 e = b.xyz - a.xyz, w = a.xyz - P; float de = dot(uSun, e), dw = dot(uSun, w), s = clamp((dw*de - dot(w, e))/max(dot(e, e) - de*de, 1e-9), 0., 1.); vec3 c = w + e*s; float t = dot(c, uSun), r = mix(a.w, b.w, s), pn = .0012 + max(t, 0.)*.03; return t < 0. ? 1. : smoothstep(r - pn, r + pn, length(c - uSun*t)); }
+float pawShade(vec3 P){ vec3 q = P - uCam; if (uBodyOn < .5 || dot(q, q) > .07) return 1.; vec3 a = P - uSleeve[1].xyz, b = P - uSleeve[3].xyz; return (1. - .62*step(.0001, uSleeve[1].w)*exp(-dot(a, a)/.00011))*(1. - .62*step(.0001, uSleeve[3].w)*exp(-dot(b, b)/.00011)); }
+float bodyShade(vec3 P){ vec3 q = P - uCam; if (uBodyOn < .5 || dot(q, q) > 2.6) return 1.; float b = 1.; for (int i = 0; i < 11; i++){ vec3 k = uBody[i].xyz - P; float t = dot(k, uSun); if (t > 0.){ float r = uBody[i].w, d2 = dot(k, k) - t*t, pn = t*.03 + .0015; b *= smoothstep(max(r*.86 - pn, 0.)*max(r*.86 - pn, 0.), (r*1.1 + pn)*(r*1.1 + pn), d2); } } if (dot(q, q) < .14 && uSleeve[0].w > 0.) b *= sleeve(P, uSleeve[0], uSleeve[1])*sleeve(P, uSleeve[2], uSleeve[3]); return mix(.15, 1., b); }   // fur edges and bright ground around us keep it from going black
 #endif
 struct Surf { vec3 P, N, V, albedo, trans; float rough, ao, spec; };
 // returns colour; alpha = share of ambient light, used later to apply screen-space occlusion only where it belongs
@@ -53,7 +57,7 @@ vec4 shade(Surf s, float r){
   float d = nh*nh*(a*a - 1.) + 1., D = a*a/(PI*d*d), k = (s.rough + 1.)*(s.rough + 1.)*.125, G = .25/((nv*(1.-k)+k)*(max(nl,0.)*(1.-k)+k)), F = .04 + .96*pow(1. - vh, 5.);
   sun += vec3(D*G*F*s.spec)*max(nl, 0.);
   vec3 R = reflect(-s.V, s.N); float fr = .04 + .5*pow(1. - nv, 5.)*(1. - s.rough*.8); amb += giAt(s.P + s.N*.5, R)*fr*s.spec*s.ao*1.2;
-  sun *= uSunCol*sh*mix(1., s.ao, .35);
+  float pw = pawShade(s.P); amb *= pw; sun *= uSunCol*sh*mix(1., s.ao, .35)*mix(1., pw, .6);
   vec3 c = sun + amb; float la = dot(amb, vec3(.3,.6,.1)), l = dot(c, vec3(.3,.6,.1)); return vec4(c, clamp(la/(l + 1e-5), 0., 1.));
 }
 vec3 lin(vec3 c){ return c*c*(c*.305306 + .682171)*1.0 + c*.012523; }
