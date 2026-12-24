@@ -44,7 +44,7 @@ async function boot() {
 
   const paws = new Paws(R, field, q.fur, F), birds = new Birds(R, F, field, S), insects = new Insects(R, F, field, S);
 
-  P.lift = (b, r) => paws.bark(b, r);   // the eye clears the ridges of old bark too
+  P.lift = (b, r) => b >= 0 ? paws.bark(b, r) : paws.lump(P.p);   // the eye rides on what is seen: ridges of old bark, lumps of the forest floor
 
   // place names, as on the little labels in a botanical garden
   let label = '', labelT = 0; const heroes = F.trees.filter(t => t.key != 'floor' && t.key != 'sticks');

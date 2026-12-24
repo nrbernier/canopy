@@ -27,9 +27,12 @@ export class Player {
     }
     return null;
   }
+  // Is the way free along this arc? Twigs are brushed aside; anything thicker is not.
+  free(o, v, T, goal) { const n = Math.ceil(len(v) * T / .045); for (let i = 1; i < n; i++) { const t = i / n * T, p = [o[0] + v[0] * t, o[1] + v[1] * t - .5 * G * t * t, o[2] + v[2] * t]; if (len(sub(p, goal)) < .14) return true; if (t > .06 && this.f.sd(...p) < .012 && this.f.near.r > .011) return false; } return true; }
   leap() {
     if (this.air) return false; const a = this.target(), from = mad(this.p, this.n, .05); let v;
-    if (a) { const D = sub(a.p, from), t = clamp(len(D) / 6.2, .2, 1.15); v = [D[0] / t, D[1] / t + .5 * G * t, D[2] / t]; } else { v = add(mul(this.look(), 4.6), add(mul(this.n, .9), [0, 1.3, 0])); }
+    // a flatter, faster leap where the high arc would hit something
+    if (a) { const D = sub(a.p, from), L = len(D); for (const pace of [6.2, 7.6, 9.4, 12, 16]) { const t = this.T = clamp(L / pace, .14, 1.15); v = [D[0] / t, D[1] / t + .5 * G * t, D[2] / t]; if (this.free(from, v, t, a.p)) break; } this.from = from; this.v0 = v.slice(); } else { v = add(mul(this.look(), 4.6), add(mul(this.n, .9), [0, 1.3, 0])); }
     this.v = v; this.p = from; this.air = true; this.airT = 0; this.goal = a; this.xv -= .5 * this.flex; this.on.leap(this.flex); return true;
   }
   update(dt, inp, wind) {
@@ -77,18 +80,21 @@ export class Player {
     const N = this.normal(); this.turnTo(N, 1 - Math.exp(-dt * lerp(13, 8, smooth(.02, .3, this.r)) * (this.speed > .3 ? 1.25 : 1)), dt * 6.5);
   }
   fly(dt, inp) {
-    this.airT += dt; const side = cross(this.fwd, this.n); this.v[1] -= G * dt; if (this.v[1] < -7) this.v[1] = -7;
-    if (!this.goal || this.airT > 1.2) this.v = add(this.v, mul(add(mul(this.fwd, inp.y), mul(side, inp.x)), 2.6 * dt));
+    this.airT += dt; const side = cross(this.fwd, this.n);
+    if (this.goal) { // follow the exact arc to the spot the ring was on
+      const t = Math.min(this.airT, this.T), o = this.from, w = this.v0, q = [o[0] + w[0] * t, o[1] + w[1] * t - .5 * G * t * t, o[2] + w[2] * t]; this.v = mul(sub(q, this.p), 1 / dt);
+    } else { this.v[1] -= G * dt; if (this.v[1] < -7) this.v[1] = -7; this.v = add(this.v, mul(add(mul(this.fwd, inp.y), mul(side, inp.x)), 2.6 * dt)); }
     const L = len(this.v) * dt, steps = Math.max(1, Math.ceil(L / .03)); let hit = false;
-    for (let i = 0; i < steps && !hit; i++) { this.p = mad(this.p, this.v, dt / steps); const s = this.f.sd(...this.p); if (s < .012 && (this.airT > .13 || s < -.01) && this.airT > .05) hit = true; }
+    for (let i = 0; i < steps && !hit; i++) { this.p = mad(this.p, this.v, dt / steps); const s = this.f.sd(...this.p); if (s < .012 && (this.airT > .13 || s < -.01) && this.airT > .05 && (!this.goal || this.f.near.r > .011 || len(sub(this.p, this.goal.p)) < .14)) hit = true; }
+    if (this.goal && this.airT >= this.T) { hit = true; this.v = [this.v0[0], this.v0[1] - G * this.T, this.v0[2]]; }
     const rad = Math.hypot(this.p[0], this.p[2]); if (rad > LIMIT + 1) { this.p[0] *= (LIMIT + 1) / rad; this.p[2] *= (LIMIT + 1) / rad; }
     if (this.p[1] < this.f.ground(this.p[0], this.p[2]) - .3) { this.p[1] = this.f.ground(this.p[0], this.p[2]) + .05; hit = true; }
     if (!hit) { const t = this.goal ? this.goal.p : null; if (this.airT > .12) this.turnTo(t && this.airT < 1.2 ? UP : UP, 1 - Math.exp(-dt * 2.6)); return; }
-    const imp = len(this.v); this.air = false; for (let i = 0; i < 8; i++) { const s = this.f.sd(...this.p); if (Math.abs(s) < .001) break; this.f.grad(...this.p, .012, this.g); this.p = mad(this.p, this.g, -s); }
+    const imp = Math.min(8, len(this.v)); this.v = mul(norm(this.v), imp); this.air = false; for (let i = 0; i < 8; i++) { const s = this.f.sd(...this.p); if (Math.abs(s) < .001) break; this.f.grad(...this.p, .012, this.g); this.p = mad(this.p, this.g, -s); }
     this.sense(); this.xv -= imp * .16 * this.flex; this.dipV -= imp * .16; this.v = mul(this.v, .18); this.shakeAt = this.p.slice(); this.on.land(imp, this.r, this.flex, this.branch); this.goal = null;
   }
   camera(dt, wind) {
-    this.raise += ((this.air || this.branch < 0 || !this.lift ? 0 : this.lift(this.branch, this.r)) - this.raise) * (1 - Math.exp(-dt * 5));
+    this.raise += ((this.air || !this.lift ? 0 : this.lift(this.branch, this.r)) - this.raise) * (1 - Math.exp(-dt * 5));
     const G = this.g8, sp = Math.min(1, this.speed / 3) * (this.air ? 0 : 1), h = EYE + this.raise + this.dip * .5 + (this.air ? 0 : G.arc), w = wind(this.p, this.flex);
     if (this.air) { G.arc *= Math.exp(-dt * 12); G.nod *= Math.exp(-dt * 6); G.roll *= Math.exp(-dt * 6); G.phi = 0; }
     let e = mad(this.p, this.air ? this.n : this.n, h); e = add(e, w); e[1] += this.x * this.flex;
