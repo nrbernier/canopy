@@ -58,7 +58,6 @@ body = np.array([.030, .055, .115], np.float32) + rim[..., None] ** 1.5 * np.arr
 wood = np.array([.030, .048, .052], np.float32) + rim2[..., None] ** 1.6 * np.array([.12, .40, .42], np.float32) * np.exp(-(d / 420) ** 2)[..., None]
 im = bg * (1 - m2[..., None]) + wood * m2[..., None]; im = im * (1 - m1[..., None]) + body * m1[..., None]
 s, c = layer(); c.set_source_rgb(1, 1, 1); c.arc(336, 382, 11, 0, 7); c.fill(); e = arr(s)[..., 3:4] / 255.; im = im * (1 - e) + e * np.array([.01, .01, .015])
-s, c = layer(); c.set_source_rgb(1, 1, 1); c.arc(333, 377, 4.2, 0, 7); c.fill(); e = arr(s)[..., 3:4] / 255.; im = im * (1 - e) + e * np.array([.8, .95, 1.])
 im = np.clip(im + soft(np.clip(im - .7, 0, 1).astype(np.float32), 40) * .8, 0, 1)
 full = Image.fromarray((im[..., ::-1] * 255).astype(np.uint8)); os.makedirs(OUT, exist_ok=True)
 for n, z in (('icon-512', 512), ('icon-192', 192), ('apple-touch-icon', 180), ('favicon-48', 48)): full.resize((z, z), Image.LANCZOS).save(f'{OUT}/{n}.png')
