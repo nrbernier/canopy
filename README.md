@@ -41,7 +41,7 @@ tools/         rebuild three.js or the textures, and the movement check
 
 - `npm install && npm run three` rebuilds `lib/three.module.min.js` from `tools/three-entry.js`.
 - `npm run check` plays a scripted walk with the server running and prints how smooth it was. It needs Python with Playwright, and Chrome.
-- `npm run check -- tools/check-paws.js` puts the squirrel's legs through 26,000 random poses: no gaps, no stretching, no sliding feet. `tools/check-leaps.js` leaps 400 times at whatever the ring points at.
+- `npm run check -- tools/check-paws.js` puts the squirrel's legs through 26,000 random poses: no gaps and no stretching, and it measures how much the feet slip. `tools/check-leaps.js` leaps 400 times at whatever the ring points at.
 - `?test` in the address loads `js/debug.js`, the hooks that check uses.
 
 ## Credits
