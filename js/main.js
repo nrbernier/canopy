@@ -1,4 +1,4 @@
-import { Field } from './field.js';
+import { Field, WATER, shore } from './field.js';
 import { plant, inhabit } from './trees.js';
 import { WTEX, layout, sculpt, cut } from './woodmesh.js';
 import { Renderer } from './render.js';
@@ -31,7 +31,7 @@ async function boot() {
   const R = new Renderer(canvas, q), field = new Field(); show('Gathering leaves'); await breathe();
   const tex = R.loadTextures(p => { prog.tex = p; show(); }), F = plant(field); field.setBranches(F.branches); inhabit(F, field); log('forest grown'); show('Growing bark'); await breathe();
   const W = await sculptAll(F, field); log('wood ' + W.total); await tex; log('textures'); show('Letting the light in'); await breathe();
-  R.build(F, field, W); log('built'); prog.light = .3; show(); await breathe(); await R.bakeLight(breathe); log('light'); prog.light = .6; show(); await breathe(); await R.bakePhotos(breathe); log('photos'); prog.light = 1; show(); await breathe();
+  R.build(F, field, W); log('built'); prog.light = .3; show(); await breathe(); await R.bakeLight(breathe); log('light'); prog.light = .6; show(); await breathe(); await R.bakePhotos(breathe); R.bakePano(); log('photos'); prog.light = 1; show(); await breathe();
 
   const fit = () => { const d = Math.min(devicePixelRatio || 1, 2.5); let w = Math.max(320, innerWidth) * d, h = Math.max(320, innerHeight) * d; const k = Math.min(1, Math.sqrt(q.maxPx / (w * h))); R.resize(Math.round(w * k), Math.round(h * k), scale); };
   let scale = q.scale, time = 0; fit(); addEventListener('resize', fit);
@@ -40,7 +40,7 @@ async function boot() {
   const wind = (P, flex) => { const t = time, g = R.u.uGust.value * (.5 + .5 * Math.sin(P[0] * .11 + P[2] * .07 - t * .5)), k = (g + .12) * flex * flex * .075; return [(.35 + .6 * Math.sin(t * 1.1 + P[0] * .35 + P[1] * .2) + .22 * Math.sin(t * 2.6 + P[2] * 1.3)) * k, (.3 * Math.sin(t * 1.6 + P[2] * .5 + P[0] * .3) + .176 * Math.sin(t * 3 + P[0] * 1.1 + P[2])) * k, (.18 + .6 * Math.cos(t * .9 + P[2] * .35 + P[1] * .15) + .22 * Math.cos(t * 2.2 + P[0] * 1.2)) * k]; };
   const P = new Player(field), input = new Input(canvas), S = new Sound(), home = () => { P.place([-7, field.ground(-7, 13) + .1, 13], [4, 0, -10], .1); };
   home(); const st = window.claude?.hot?.data; if (st?.p) { P.place(st.p, st.f, st.a || 0); } window.claude?.hot?.snapshot?.(() => ({ p: P.p, f: P.fwd, a: P.pitch }));
-  let leafy = 0; P.on = { step: (r, b, v) => { S.step(r, b, v); if (Math.random() < leafy * .5) S.rustle(.12 + leafy * .2); }, leap: (f) => S.leap(f), land: (...a) => { S.land(...a); navigator.vibrate?.(9); } };
+  let leafy = 0; P.on = { step: (r, b, v) => { S.step(r, b, v); if (Math.random() < leafy * .5) S.rustle(.12 + leafy * .2); }, leap: (f) => S.leap(f), land: (...a) => { S.land(...a); navigator.vibrate?.(9); }, splash: (p, v) => { S.splash(p, v); R.ripple(p[0], p[2], Math.min(.55, .12 + v * .05), time); navigator.vibrate?.(16); }, stroke: (p, v) => { S.stroke(v); R.ripple(p[0], p[2], .05 + .07 * v, time); } };
 
   const paws = new Paws(R, field, q.fur, F), birds = new Birds(R, F, field, S), insects = new Insects(R, F, field, S);
 
@@ -48,7 +48,10 @@ async function boot() {
 
   // place names, as on the little labels in a botanical garden
   let label = '', labelT = 0; const heroes = F.trees.filter(t => t.key != 'floor' && t.key != 'sticks');
-  const naming = (dt) => { labelT -= dt; if (labelT > 0) return; labelT = .5; const b = P.branch >= 0 && !P.air ? F.branches[P.branch] : null, t = b && F.trees[b.tree], n = t && heroes.includes(t) ? t.name : ''; if (n && n != label) { label = n; $('place').textContent = n; $('place').classList.remove('on'); void $('place').offsetWidth; $('place').classList.add('on'); } };
+  const naming = (dt) => { labelT -= dt; if (labelT > 0) return; labelT = .5; const b = P.branch >= 0 && !P.air ? F.branches[P.branch] : null, t = b && (P.copy ? F.trees[P.copy.tree] : F.trees[b.tree]), n = t && heroes.includes(t) ? t.name : ''; if (n && n != label) { label = n; $('place').textContent = n; $('place').classList.remove('on'); void $('place').offsetWidth; $('place').classList.add('on'); } };
+
+  // The lake: waves lap where the shore is nearest, and now and then a fish rises.
+  let rise = 9; const water = () => { const a = Math.atan2(P.p[2], P.p[0]), r = shore(a), d = Math.hypot(r - Math.hypot(P.p[0], P.p[2]), P.p[1] - WATER); if (d < 14) S.lap([Math.cos(a) * r, WATER, Math.sin(a) * r], d); if (time > rise) { rise = time + 8 + Math.random() * 22; const b = a + (Math.random() - .5) * 1.6, q = shore(b) + 4 + Math.random() * 16; R.ripple(Math.cos(b) * q, Math.sin(b) * q, .16 + Math.random() * .16, time); if (d < 25) S.plop([Math.cos(b) * q, WATER, Math.sin(b) * q]); } };
 
   // Keep the frame rate up by trading resolution first, then reach of fine detail.
   let acc = 0, cnt = 0, hold = 0, ceil = 1, worst = 0, ease = 0; const L = R.live, base = { ...L };
@@ -60,7 +63,7 @@ async function boot() {
   let last = 0, playing = false, fade = 0, stopped = false; const dot = $('aim');
   const step = (dt, inp) => {
     time += dt; const u = R.u; u.uGust.value = clamp(.42 + .5 * noise3(time * .055, 3.3, 0) + .22 * noise3(time * .21, 8.1, 0), .12, 1);
-    if (inp.jump) P.leap(); P.update(dt, inp, wind); lens(P.view); paws.update(dt, P); birds.update(dt, P, time, wind); insects.update(dt, P, time); if (!birds.bound && S.birds.length) birds.bind(); u.uBodyOn.value = 1; u.uShake.value.set(P.p[0], P.p[1], P.p[2], P.x); leafy += (clamp((R.nearLeaves || 0) / 60, 0, 1) - leafy) * (1 - Math.exp(-dt * 4)); S.update(dt, P.view, u.uGust.value, leafy, P.speed); naming(dt);
+    if (inp.jump) P.leap(); P.update(dt, inp, wind); lens(P.view); paws.update(dt, P); birds.update(dt, P, time, wind); insects.update(dt, P, time); if (!birds.bound && S.birds.length) birds.bind(); u.uBodyOn.value = 1; u.uShake.value.set(P.p[0], P.p[1], P.p[2], P.x); leafy += (clamp((R.nearLeaves || 0) / 60, 0, 1) - leafy) * (1 - Math.exp(-dt * 4)); S.update(dt, P.view, u.uGust.value, leafy, P.speed); naming(dt); water();
   };
   const frame = (t) => { if (stopped) return; requestAnimationFrame(frame); const ms = t - last; last = t; const dt = clamp(ms / 1000, .001, .05); if (document.hidden) return; adapt(ms);
     const inp = playing ? input.read(dt) : { x: 0, y: 0, yaw: Math.sin(time * .16) * .0005, pitch: 0 }; step(dt, inp); fade += ((playing ? 1 : .82) - fade) * (1 - Math.exp(-dt * 1.4)); R.m.fin.uniforms.uFade.value = fade; R.render(P.view, dt, time);

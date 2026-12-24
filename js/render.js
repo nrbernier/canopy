@@ -4,7 +4,7 @@ import * as G from './glsl.js';
 import { MATS, LEAVES, TWIGS } from './trees.js';
 import { twigGeometry, floorGeometry, fungi } from './foliage.js';
 import { rng, v3, noise3, fbm2, clamp, lerp, smooth } from './math.js';
-import { GN, GS } from './field.js';
+import { GN, GS, WATER, farShore } from './field.js';
 
 const TAU = Math.PI * 2, U = (v) => ({ value: v });
 export const SUN = v3.norm([.46, .80, -.39]);
@@ -21,10 +21,10 @@ export class Renderer {
       uTime: U(0), uFrame: U(0), uCam: U(new THREE.Vector3()), uVP: U(new THREE.Matrix4()), uSun: U(new THREE.Vector3(...SUN)), uSunCol: U(new THREE.Vector3(1, .87, .66).multiplyScalar(26)),
       tShadow: U(null), uShM: U(new THREE.Matrix4()), uShP: U(new THREE.Vector4(1 / q.shadow, REACH * 2, DEEP, q.taps)), uBias: U(.035),
       tGI0: U(null), tGI1: U(null), tNoise: U(null), uGIo: U(new THREE.Vector3()), uGIs: U(new THREE.Vector3()), tGround: U(null), uGround: U(new THREE.Vector4(GS, 0, 0, 0)),
-      uGust: U(.5), uShake: U(new THREE.Vector4()), uFill: U(new THREE.Vector3()), uTA: U(new THREE.Vector4(0, 0, 0, 1)), uTB: U(new THREE.Vector4(0, 0, 0, 0)), uRelief: U(q.relief), uVMip: U(Math.max(0, Math.log2(620 / q.wood[0] / (950 / (q.texD || q.tex))))), uGrow: U(1),
+      uGust: U(.5), uShake: U(new THREE.Vector4()), uFill: U(new THREE.Vector3()), tInst: U(null), uWho: U(0), uFarK: U(q.farLeaf), uWater: U(WATER), uRipple: U(Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, -99, 0))), tPano: U(null), uPanoV: U(new THREE.Vector2(-.05, .8)), uOpen: U(1), uRelief: U(q.relief), uVMip: U(Math.max(0, Math.log2(620 / q.wood[0] / (950 / (q.texD || q.tex))))), uGrow: U(1),
       tMatC: U(null), tMatD: U(null), tLeafC: U(null), tLeafN: U(null), tImpC: U(null), tImpN: U(null), tPos: U(null), tNor: U(null), tChunk: U(null), tTwig: U(null),
       uMat: U([[.95, .038, .9, 1.4], [1.3, .006, .62, 1], [.75, .04, .85, 1.3], [.6, .03, .85, 1.2], [1.5, .007, .6, 1], [.7, .032, .9, 1.3], [1.1, .03, .9, 1.2], [.8, .008, .55, .9], [.9, .032, .85, 1.2], [.4, .02, .9, 1], [1, .02, .9, 1], [1, .02, .9, 1]].map(a => new THREE.Vector4(...a))),
-      uKind: U([[.62, .66, .5, 1], [.8, .8, .66, 1.05], [.72, .74, .55, 1.05], [.72, .75, .6, 1], [1.05, 1.0, .9, 1], [1.25, 1.35, 1, .95], [.78, .8, .7, 1], [.62, .74, .6, .35], [.95, 1, 1, .18], [1.25, 1.2, 1.15, .22], [1.15, 1.25, .95, .85], [1.1, 1.25, .95, .7], [.95, .92, .9, .55], [.95, 1.1, .7, .9], [1.0, 1.05, .75, 1], [1, 1, 1, .5]].map(a => new THREE.Vector4(...a))),
+      uKind: U([[.62, .66, .5, 1], [.8, .8, .66, 1.05], [.72, .74, .55, 1.05], [.72, .75, .6, 1], [1.05, 1.0, .9, 1], [1.25, 1.35, 1, .95], [.78, .8, .7, 1], [.62, .74, .6, .35], [.95, 1, 1, .18], [1.25, 1.2, 1.15, .22], [1.15, 1.25, .95, .85], [1.1, 1.25, .95, .7], [1.0, 1.12, .8, .8], [1, 1, 1, .4], [.95, .92, .9, .55], [.95, 1.1, .7, .9], [1.0, 1.05, .75, 1], [1, 1, 1, .5]].map(a => new THREE.Vector4(...a))),
       uBody: U(Array.from({ length: 11 }, () => new THREE.Vector4())), uBodyOn: U(0), uSleeve: U(Array.from({ length: 4 }, () => new THREE.Vector4())), uHoles: U([]), uHoleD: U([]), tDepth: U(null), uIVP: U(new THREE.Matrix4()), uPVP: U(new THREE.Matrix4()), uRes: U(new THREE.Vector4()), uOut: U(new THREE.Vector4()), uProj: U(new THREE.Vector2()), uJit: U(new THREE.Vector2()), uReset: U(1),
     };
     this.quad = new THREE.BufferGeometry(); this.quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 3, -1, -1, 3]), 2));
@@ -70,6 +70,9 @@ export class Renderer {
     // samples sit on the edges of the texture, so shrink the lookup by half a texel
     u.uGround.value.x = GS * GN / (GN - 1);
 
+    // trees that repeat another: row 0 is the world itself
+    { const I = new Float32Array((F.copies.length + 1) * 12); I.set([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]); F.copies.forEach((c, i) => I.set([...c.src, c.s, ...c.at, 1, ...c.q], (i + 1) * 12)); u.tInst.value = this.dataTex(I, 3, F.copies.length + 1); }
+
     // --- twigs, regrouped so each clump is contiguous and in random order (any prefix is an even thinning)
     const n = F.twigs.length, tw = new Float32Array(2048 * Math.ceil(n * 3 / 2048) * 4); let k = 0; const R = rng(8);
     this.clumps = F.clumps.filter(c => c.items.length).map(c => { for (let i = c.items.length - 1; i > 0; i--) { const j = R.i(i + 1); [c.items[i], c.items[j]] = [c.items[j], c.items[i]]; } const s = k; let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (const id of c.items) { const t = F.twigs[id]; tw.set([t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], R()], k * 12); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], t[a] - t[3] * .5); hi[a] = Math.max(hi[a], t[a] + t[3] * .5); } k++; } return { s, n: k - s, kind: c.kind, tree: c.tree, c: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2], R: v3.len(v3.sub(hi, lo)) / 2 + .2 }; });
@@ -85,7 +88,7 @@ export class Renderer {
     const L = q.wood, NC = W.chunks.length; this.patch = [grid(L[0], L[0]), grid(L[1], L[1]), grid(...q.woodMid), grid(5, 3)];
     const add = (scene, geo, mat, before) => { const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.matrixAutoUpdate = false; if (before) m.onBeforeRender = before; scene.add(m); return m; };
     const wm = this.mat(G.WOOD_VS, G.WOOD_FS, { side: 2 }), wf = this.mat(G.WOOD_VS, G.WOOD_FS, { u: { uRelief: U(.0) } }), ws = this.mat(G.WOOD_VS, G.NONE_FS, { d: { SHADOW: 1 } });
-    this.wood = this.patch.map((p, i) => add(this.scene, inst(p, [600, 4000, NC, NC][i], true), i < 2 ? wm : wf));
+    this.wood = this.patch.map((p, i) => add(this.scene, inst(p, [600, 4000, Math.round(NC * 1.35), Math.round(NC * 1.35)][i], true), i < 2 ? wm : wf));
     for (const [p, test] of [[2, c => c.r > .06], [3, c => c.r <= .06]]) { const all = inst(this.patch[p], NC); let n = 0; W.chunks.forEach((c, i) => { if (test(c)) all.attributes.aIdx.array[n++] = i; }); all.instanceCount = n; add(this.shadowScene, all, ws); }
     this.wc = new Float32Array(NC * 6); W.chunks.forEach((c, i) => this.wc.set([...c.c, c.R, c.r, c.level], i * 6));
 
@@ -95,8 +98,8 @@ export class Renderer {
     this.rings = [[2.4, 200, 0, 2.1], [12, 160, .185, 6], [48, 130, .235, .01], [420, 120, .1, .01]].map(([s, n, i, f]) => { const m = add(this.scene, ring(n, i), gm(f)); m.material.uniforms.uRing.value.z = s; m.step = s * 2 / n * 2; return m; });
     // --- leaves
     const lm = { 0: this.mat(G.LEAF_VS, G.LEAF_FS, { d: { LOD0: 1 }, side: 2 }), 1: this.mat(G.LEAF_VS, G.LEAF_FS, { side: 2 }), 2: this.mat(G.LEAF_VS, G.LEAF_FS, { d: { CARD: 1 }, side: 2 }) }, lsh = this.mat(G.LEAF_VS, G.CUT_FS, { d: { SHADOW: 1 }, side: 2 });
-    const counts = TWIGS.map((_, k) => this.clumps.reduce((s, c) => s + (c.kind == k ? c.n : 0), 0));
-    this.leaf = [0, 1, 2].map(l => this.kinds.map((K, k) => K.geo[l] ? add(this.scene, inst(K.geo[l], l == 0 ? Math.min(counts[k], 1200) : counts[k], true), l == 2 && !K.card ? lm[1] : lm[l]) : null));
+    const from = new Set(F.copies.map(c => c.proto)), shared = new Set(this.clumps.filter(c => from.has(c.tree)).map(c => c.kind)), counts = TWIGS.map((_, k) => this.clumps.reduce((s, c) => s + (c.kind == k ? c.n : 0), 0));
+    this.leaf = [0, 1, 2].map(l => this.kinds.map((K, k) => K.geo[l] ? add(this.scene, inst(K.geo[l], l == 0 ? Math.min(counts[k], 1200) : counts[k] * (shared.has(k) ? 2 : 1), true), l == 2 && !K.card ? lm[1] : lm[l]) : null));
     this.kinds.forEach((K, k) => { const g = inst(K.geo[1], counts[k]); let i = 0; for (const c of this.clumps) if (c.kind == k) for (let j = 0; j < c.n; j++) g.attributes.aIdx.array[i++] = c.s + j; g.instanceCount = i; add(this.shadowScene, g, lsh); });
 
     // --- the floor, and moss on the bark
@@ -105,35 +108,34 @@ export class Renderer {
       const T = q.tufts, R = rng(9), p = [], bl = [], ix = []; for (let i = 0; i < T; i++) { const u = R(), v = R(), a = R(), h = R(); for (let j = 0; j < 3; j++) { const o = p.length / 4; for (const [x, y] of [[-1, 0], [1, 0], [0, 1]]) { p.push(u, v, a, h); bl.push(x, y, j); } ix.push(o, o + 1, o + 2); } }
       const w0 = this.wood[0].geometry, tg = new THREE.InstancedBufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 4)); tg.setAttribute('aBlade', new THREE.BufferAttribute(new Float32Array(bl), 3)); tg.setAttribute('aIdx', w0.attributes.aIdx); tg.setIndex(ix); tg.instanceCount = 0; this.tufts = add(this.scene, tg, this.mat(G.TUFT_VS, G.LEAF_FS, { side: 2 })); }
 
-    { const lf = attr(new THREE.BufferGeometry(), floorGeometry({ ...this.rects, sorrel: [this.rects.linden[0], this.rects.linden[2]] }).leaf), g = new THREE.InstancedBufferGeometry(); for (const a in lf.attributes) g.setAttribute(a, lf.attributes[a]); g.setIndex(lf.index); g.instanceCount = 16; add(this.scene, g, this.mat(G.FALL_VS, G.LEAF_FS, { side: 2, u: { uRect: U(this.rects.dead.map(r => new THREE.Vector4(...r.slice(0, 4)))), uKindI: U(new THREE.Vector4(8, 12, 0, 0)) } })); }
+    { const lf = attr(new THREE.BufferGeometry(), floorGeometry({ ...this.rects, sorrel: [this.rects.linden[0], this.rects.linden[2]] }).leaf), g = new THREE.InstancedBufferGeometry(); for (const a in lf.attributes) g.setAttribute(a, lf.attributes[a]); g.setIndex(lf.index); g.instanceCount = 16; add(this.scene, g, this.mat(G.FALL_VS, G.LEAF_FS, { side: 2, u: { uRect: U(this.rects.dead.map(r => new THREE.Vector4(...r.slice(0, 4)))), uKindI: U(new THREE.Vector4(8, 14, 0, 0)) } })); }
 
     { const f = fungi(); [f.bracket, f.mushroom].forEach((m, k) => { const L = F.props.filter(p => p.kind == k), g = new THREE.InstancedBufferGeometry(), A = new Float32Array(L.length * 4), B = new Float32Array(L.length * 4); L.forEach((p, i) => { A.set([...p.p, p.s], i * 4); B.set([...p.n, p.a], i * 4); }); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(m.p), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(m.n), 3)); g.setAttribute('aCol', new THREE.BufferAttribute(new Float32Array(m.c), 3)); g.setAttribute('aP', new THREE.InstancedBufferAttribute(A, 4)); g.setAttribute('aN', new THREE.InstancedBufferAttribute(B, 4)); g.setIndex(m.ix); g.instanceCount = L.length; const d = { d: { BRACKET: k == 0 ? 1 : 0 }, side: 2 }; add(this.scene, g, this.mat(G.PROP_VS, G.PROP_FS, d)); add(this.shadowScene, g, this.mat(G.PROP_VS, G.NONE_FS, d)); }); }
 
-    // --- the forest beyond: thinned copies of the hero trees close by, photographs of them farther out
-    const FR = rng(77), find = (k) => F.trees.find(t => t.key == k), names = ['beech', 'oak', 'beech2', 'spruce', 'linden', 'horn', 'plane', 'pine', 'lichen', 'birch', 'hazel'], protos = this.protos = names.map(find), mixK = [0, 0, 0, 2, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 1]; this.copies = []; this.shade = []; this.bills = [];
-    const spots = F.trees.filter(t => t.key != 'floor' && t.key != 'log').map(t => [t.base[0], t.base[2]]);
-    for (let i = 0; i < 16000; i++) {
-      const a = FR() * TAU, r = 24 + 72 * Math.pow(FR(), .6), x = Math.cos(a) * r, z = Math.sin(a) * r, bush = FR() < .3, gap = r > 60 ? 3.5 : bush ? 3.4 : 4.6; if (spots.some(s => Math.hypot(s[0] - x, s[1] - z) < gap)) continue; spots.push([x, z]);
-      const pi = bush ? 10 : mixK[FR.i(mixK.length)], t = protos[pi], c = { t, pi, x, z, r, y: field.ground(x, z) - .1, rot: FR() * TAU, s: bush ? FR.r(.7, 1.3) : pi < 1 || pi == 3 || pi == 4 ? FR.r(.68, .92) : FR.r(.9, 1.2) };
-      if (r < 36 && this.copies.length < q.copies) this.copies.push(c); else { this.bills.push(c); if (r < 54) this.shade.push(c); c.rot = 0; }
+    // --- the outer belt: whole trees that repeat others. Far away each is one thinned mesh; near the squirrel cull() hands out their real parts.
+    const FR = rng(77), find = (k) => F.trees.find(t => t.key == k), names = ['beech', 'oak', 'beech2', 'spruce', 'linden', 'horn', 'plane', 'pine', 'lichen', 'birch', 'hazel'], protos = this.protos = names.map(find), mixK = [0, 0, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 6, 7, 7, 8, 9, 9, 9]; this.bills = [];
+    const parts = new Map(); for (const id of new Set(F.copies.map(c => c.proto))) {
+      const all = []; W.chunks.forEach((c, i) => { if (c.tree == id) all.push(i); }); const mk = (L) => { const g = inst(this.patch[3], L.length); g.attributes.aIdx.array.set(L); g.instanceCount = L.length; return g; }, cl = this.clumps.filter(c => c.tree == id);
+      const leaves = (f) => { const by = new Map(); for (const c of cl) if (this.kinds[c.kind].card) { if (!by.has(c.kind)) by.set(c.kind, []); const m = Math.max(1, Math.round(c.n * f)); for (let j = 0; j < m; j++) by.get(c.kind).push(c.s + j); } return [...by].map(([kind, ids]) => { const g = inst(this.kinds[kind].geo[2], ids.length); g.attributes.aIdx.array.set(ids); g.instanceCount = ids.length; return g; }); };
+      parts.set(id, { all, cl, far: mk(all.filter(i => W.chunks[i].r > q.farWood)), farLeaf: leaves(q.farLeaf), cast: mk(all.filter(i => W.chunks[i].r > .011)), castLeaf: leaves(1) });
     }
-    for (let i = 0; i < 1100; i++) { const a = FR() * TAU, r = 90 + 240 * Math.pow(FR(), 1.4), pi = mixK[FR.i(mixK.length - 1)], s = FR.r(.9, 1.2); this.bills.push({ t: protos[pi], pi, x: Math.cos(a) * r, z: Math.sin(a) * r, r, y: -FR.r(1, 5), rot: 0, s }); }
-    const farGeo = new Map(); for (const t of protos) {
-      const w = []; W.chunks.forEach((c, i) => { if (c.tree == t.id && c.r > q.farWood) w.push(i); }); const ws2 = w.filter(i => W.chunks[i].r > .035), gs = inst(this.patch[3], ws2.length); gs.attributes.aIdx.array.set(ws2); gs.instanceCount = ws2.length; const gw = inst(this.patch[3], w.length); gw.attributes.aIdx.array.set(w); gw.instanceCount = w.length;
-      const by = new Map(); for (const c of this.clumps) if (c.tree == t.id && this.kinds[c.kind].card) { if (!by.has(c.kind)) by.set(c.kind, []); const m = Math.max(1, Math.round(c.n * q.farLeaf)); for (let j = 0; j < m; j++) by.get(c.kind).push(c.s + j); }
-      const gl = [...by].map(([kind, ids]) => { const g = inst(this.kinds[kind].geo[2], ids.length); g.attributes.aIdx.array.set(ids); g.instanceCount = ids.length; return { g, kind }; }); farGeo.set(t.id, { gw, gl, gs });
-    }
-    const fw = this.mat(G.WOOD_VS, G.WOOD_FS, { u: { uTA: U(new THREE.Vector4()), uTB: U(new THREE.Vector4()), uRelief: U(0) } }), fl = this.mat(G.LEAF_VS, G.LEAF_FS, { d: { CARD: 1 }, side: 2, u: { uTA: fw.uniforms.uTA, uTB: fw.uniforms.uTB, uGrow: U(1 / Math.sqrt(q.farLeaf) * .92) } });
-    const fsw = this.mat(G.WOOD_VS, G.NONE_FS, { d: { SHADOW: 1 }, u: { uTA: fw.uniforms.uTA, uTB: fw.uniforms.uTB } }), cut = G.CUT_FS.replace('tLeafC', 'tImpC').replace('texture(tLeafC', 'texture(tImpC'), fsl = this.mat(G.LEAF_VS, cut, { d: { SHADOW: 1 }, side: 2, u: fl.uniforms });
-    for (const c of this.copies) { const g = farGeo.get(c.t.id), set = function (r, s, cam, geo, m) { m.uniforms.uTA.value.set(...c.t.base, c.s); m.uniforms.uTB.value.set(c.x, c.y, c.z, c.rot); m.uniformsNeedUpdate = true; }; c.meshes = [add(this.scene, g.gw, fw, set), ...g.gl.map(l => add(this.scene, l.g, fl, set))]; add(this.shadowScene, g.gs, fsw, set); g.gl.forEach(l => add(this.shadowScene, l.g, fsl, set)); c.R = c.t.H * .62; }
-    for (const c of this.shade) { const g = farGeo.get(c.t.id), set = (r, s, cam, geo, m) => { m.uniforms.uTA.value.set(...c.t.base, c.s); m.uniforms.uTB.value.set(c.x, c.y, c.z, c.rot); m.uniformsNeedUpdate = true; }; add(this.shadowScene, g.gs, fsw, set); g.gl.forEach(l => add(this.shadowScene, l.g, fsl, set)); }
-    { // instanced photographs, nearest first
+    const who = { uWho: U(0) }, fw = this.mat(G.WOOD_VS, G.WOOD_FS, { u: { ...who, uRelief: U(0) } }), fl = this.mat(G.LEAF_VS, G.LEAF_FS, { d: { CARD: 1 }, side: 2, u: { ...who, uGrow: U(1 / Math.sqrt(q.farLeaf) * .92) } });
+    const fsw = this.mat(G.WOOD_VS, G.NONE_FS, { d: { SHADOW: 1 }, u: who }), cut = G.CUT_FS.replace('tLeafC', 'tImpC').replace('texture(tLeafC', 'texture(tImpC'), fsl = this.mat(G.LEAF_VS, cut, { d: { SHADOW: 1 }, side: 2, u: who });
+    this.copies = F.copies.map((X, k) => {
+      const g = parts.get(X.proto), set = (r, s, cam, geo, m) => { m.uniforms.uWho.value = k + 1; m.uniformsNeedUpdate = true; }, h = X.top - X.at[1], N = g.all.length, wc = new Float32Array(N * 5), lc = new Float32Array(g.cl.length * 4);
+      g.all.forEach((i, n) => { const c = W.chunks[i], p = X.fwd(c.c); wc.set([p[0], p[1], p[2], c.R * X.s + .02, c.r * X.s], n * 5); }); g.cl.forEach((c, n) => { const p = X.fwd(c.c); lc.set([p[0], p[1], p[2], c.R * X.s], n * 4); });
+      const meshes = [add(this.scene, g.far, fw, set), ...g.farLeaf.map(l => add(this.scene, l, fl, set))]; add(this.shadowScene, g.cast, fsw, set); g.castLeaf.forEach(l => add(this.shadowScene, l, fsl, set));
+      return { X, id: (k + 1) * 131072, g, wc, lc, meshes, c: [X.mid[0], X.at[1] + h / 2, X.mid[1]], R: Math.hypot(h / 2, X.reach) + .8 };
+    });
+    // the far bank: photographs of the same trees, tall ones behind, bushes at the water's edge
+    for (let i = 0; i < 1500; i++) { const a = FR() * TAU, front = i < 380, e = front ? .4 + FR() * 3 : 2 + 90 * Math.pow(FR(), 1.7), r = farShore(a) + e, bush = front && FR() < .72, pi = bush ? 10 : mixK[FR.i(mixK.length)]; this.bills.push({ t: protos[pi], pi, x: Math.cos(a) * r, z: Math.sin(a) * r, r, y: WATER + .15 + Math.min(2.5, e * .07) - (bush ? 0 : FR.r(0, 1.5)), rot: 0, s: bush ? FR.r(.8, 1.5) : front ? FR.r(.55, .85) : FR.r(.8, 1.15) }); }
+    { // instanced photographs, farthest first so their edges settle against what stands behind
       const [tw, th, nv] = q.photo, B = this.bills.sort((a, b) => a.r - b.r), g = new THREE.InstancedBufferGeometry(), P = new Float32Array(B.length * 4), I = new Float32Array(B.length * 4); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 2)); g.setIndex([0, 1, 2, 1, 3, 2]);
       B.forEach((c, i) => { P.set([c.x, c.y, c.z, c.s], i * 4); I.set([c.pi, FR() < .5 ? 1 : -1, FR(), 0], i * 4); }); g.setAttribute('aPos', new THREE.InstancedBufferAttribute(P, 4)); g.setAttribute('aInf', new THREE.InstancedBufferAttribute(I, 4)); g.instanceCount = B.length;
       this.photos = new THREE.WebGLArrayRenderTarget(tw, th, protos.length * nv, { depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
       this.dims = protos.map(t => { let w = 0, h = 0; for (const c of this.clumps) if (c.tree == t.id) { w = Math.max(w, Math.hypot(c.c[0] - t.base[0], c.c[2] - t.base[2]) + c.R + .25); h = Math.max(h, c.c[1] + c.R - t.base[1]); } return new THREE.Vector4(w, h + .6, 0, 0); }); while (this.dims.length < 16) this.dims.push(new THREE.Vector4());
-      add(this.scene, g, this.mat(G.BILL_VS, G.BILL_FS, { side: 2, u: { tTrees: U(this.photos.texture), uDim: U(this.dims), uViews: U(nv) } }));
-      const p = [], ix = [], A = 180, C = 90; for (let j = 0; j <= C; j++) for (let i = 0; i <= A; i++) p.push(i / A, j / C); for (let j = 0; j < C; j++) for (let i = 0; i < A; i++) { const o = j * (A + 1) + i; ix.push(o, o + A + 1, o + 1, o + 1, o + A + 1, o + A + 2); } const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 2)); fg.setIndex(ix); add(this.scene, fg, this.mat(G.FAR_VS, G.FAR_FS, { side: 2 }));
+      this.billMesh = add(this.scene, g, this.mat(G.BILL_VS, G.BILL_FS, { side: 2, u: { tTrees: U(this.photos.texture), uDim: U(this.dims), uViews: U(nv) } }));
+      const p = [], ix = [], A = 180, C = 90; for (let j = 0; j <= C; j++) for (let i = 0; i <= A; i++) p.push(i / A, j / C); for (let j = 0; j < C; j++) for (let i = 0; i < A; i++) { const o = j * (A + 1) + i; ix.push(o, o + A + 1, o + 1, o + 1, o + A + 1, o + A + 2); } const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 2)); fg.setIndex(ix); this.farMesh = add(this.scene, fg, this.mat(G.FAR_VS, G.FAR_FS, { side: 2 }));
     }
     this.sky = add(this.scene, this.quad, this.mat(G.SCREEN_VS, G.SKY_FS, { d: { SKYZ: '1.' }, write: false })); this.sky.material.depthFunc = THREE.LessEqualDepth;
     { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 2)); g.setIndex([0, 1, 2, 1, 3, 2]); g.instanceCount = q.motes; const m = this.mat(G.MOTE_VS, G.MOTE_FS, { d: { MIDGE: '130.' }, write: false, u: { uPx: U(new THREE.Vector2()), uRes2: U(new THREE.Vector2()) } }); m.blending = THREE.CustomBlending; m.blendSrc = m.blendDst = THREE.OneFactor; m.blendSrcAlpha = THREE.ZeroFactor; m.blendDstAlpha = THREE.OneFactor; m.transparent = true; this.motes = add(this.scene, g, m); }
@@ -157,17 +159,19 @@ export class Renderer {
     const N = [68, 34, 68], size = [100, 48, 100], org = [-50, -4, -50], cell = size.map((s, i) => s / N[i]), V = new Float32Array(N[0] * N[1] * N[2] * 2), vol = cell[0] * cell[1] * cell[2];
     const put = (x, y, z, k, a) => { const i = Math.floor((x - org[0]) / cell[0]), j = Math.floor((y - org[1]) / cell[1]), l = Math.floor((z - org[2]) / cell[2]); if (i >= 0 && j >= 0 && l >= 0 && i < N[0] && j < N[1] && l < N[2]) V[((l * N[1] + j) * N[0] + i) * 2 + k] += a / vol; };
     const areas = this.kinds.map(k => k.area), tw = this.tw, W = this.W;
-    const splat = (f, only) => { for (const c of this.clumps) if (!only || c.tree == only.id) for (let j = 0; j < c.n; j++) { const o = (c.s + j) * 12, p = f([tw[o], tw[o + 1], tw[o + 2]]); put(p[0], p[1], p[2], 0, areas[tw[o + 10]] * tw[o + 3] * tw[o + 3]); } for (const c of W.chunks) if (!only || c.tree == only.id) { const p = f(c.c); put(p[0], p[1], p[2], 1, Math.min(.5, c.r * c.R * (c.cols == c.N ? 2 : 1.2))); } };
-    splat(p => p); for (const c of [...this.copies, ...this.shade]) { const co = Math.cos(c.rot), si = Math.sin(c.rot), b = c.t.base; splat(p => { const x = (p[0] - b[0]) * c.s, y = (p[1] - b[1]) * c.s, z = (p[2] - b[2]) * c.s; return [co * x + si * z + c.x, y + c.y, co * z - si * x + c.z]; }, c.t); }
+    const splat = (f, only) => { const k2 = only ? only.s * only.s : 1; for (const c of this.clumps) if (!only || c.tree == only.id) for (let j = 0; j < c.n; j++) { const o = (c.s + j) * 12, p = f([tw[o], tw[o + 1], tw[o + 2]]); put(p[0], p[1], p[2], 0, areas[tw[o + 10]] * tw[o + 3] * tw[o + 3] * k2); } for (const c of W.chunks) if (!only || c.tree == only.id) { const p = f(c.c); put(p[0], p[1], p[2], 1, Math.min(.5, c.r * c.R * (c.cols == c.N ? 2 : 1.2)) * k2); } };
+    splat(p => p); for (const c of this.copies) splat(c.X.fwd, { id: c.X.proto, s: c.X.s });
     const D = new Uint16Array(N[0] * N[1] * N[2] * 2), hf = THREE.DataUtils.toHalfFloat; for (let i = 0; i < V.length; i++) D[i] = hf(Math.min(V[i], 30));
     const vt = new THREE.Data3DTexture(D, ...N); vt.format = THREE.RGFormat; vt.type = THREE.HalfFloatType; vt.minFilter = vt.magFilter = THREE.LinearFilter; vt.unpackAlignment = 1; vt.needsUpdate = true;
     u.uGIo.value.set(...org); u.uGIs.value.set(1 / size[0], 1 / size[1], 1 / size[2]);
     const mk = () => { const t = new THREE.WebGL3DRenderTarget(...N, { depthBuffer: false, type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); return t; };
     const sv = mk(), a0 = mk(), a1 = mk(), b0 = mk(), each = async (m, t) => { for (let z = 0; z < N[2]; z++) { m.uniforms.uZ.value = (z + .5) / N[2]; m.uniformsNeedUpdate = true; this.pass(m, t, z); if (z % 9 == 8) { this.gl.flush(); await rest(); } } };
     await each(this.screen(G.SUNVOX_FS, { tVox: U(vt), uZ: U(0) }), sv);
-    const gi = this.screen(G.GI_FS, { tVox: U(vt), tSunV: U(sv.texture), tPrev: U(a0.texture), uZ: U(0), uOut: U(0), uBounce: U(0), uGroundY: U(.35) });
+    const gi = this.screen(G.GI_FS, { tVox: U(vt), tSunV: U(sv.texture), tPrev: U(a0.texture), uZ: U(0), uOut: U(0), uBounce: U(0) });
     await each(gi, b0); gi.uniforms.uBounce.value = 1; gi.uniforms.tPrev.value = b0.texture; await each(gi, a0); gi.uniforms.tPrev.value = a0.texture; await each(gi, b0); gi.uniforms.tPrev.value = b0.texture; await each(gi, a0); gi.uniforms.uOut.value = 1; await each(gi, a1);
-    u.tGI0.value = a0.texture; u.tGI1.value = a1.texture; sv.dispose(); b0.dispose(); vt.dispose(); r.setRenderTarget(null);
+    u.tGI0.value = a0.texture; u.tGI1.value = a1.texture;
+    // how bright it is over open water, to judge how much of the sky any other spot sees
+    { const cl = (v, n) => clamp(Math.floor(v), 0, n - 1), o = new Float32Array(4); r.setRenderTarget(a0, cl((0 - org[2]) / cell[2], N[2])); this.gl.readPixels(cl((47 - org[0]) / cell[0], N[0]), cl((WATER + 1 - org[1]) / cell[1], N[1]), 1, 1, this.gl.RGBA, this.gl.FLOAT, o); const l = o[0] * .3 + o[1] * .6 + o[2] * .1; if (l > .05 && l < 50) u.uOpen.value = l; } sv.dispose(); b0.dispose(); vt.dispose(); r.setRenderTarget(null);
   }
 
   // Portraits of the near trees for the distance, lit by the finished light.
@@ -184,6 +188,16 @@ export class Renderer {
     u.uVP.value = keep.vp; u.uCam.value.copy(keep.cam); u.uGust.value = keep.g; this.r.setRenderTarget(null);
   }
 
+  // The far bank and the sky as seen from the middle of the lake, for the water to mirror what the screen does not show.
+  bakePano() {
+    const u = this.u, S = this.q.pano, H = Math.round(S * .425), t = new THREE.WebGLRenderTarget(S * 4, H, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }), keep = { vp: u.uVP.value, cam: u.uCam.value.clone(), g: u.uGust.value }, seen = new Set([this.sky, this.farMesh, this.billMesh]), was = this.scene.children.map(m => m.visible), sky = this.sky.material.uniforms.uIVP;
+    this.scene.children.forEach(m => { m.visible = seen.has(m); }); u.uGust.value = 0; const [v0, v1] = u.uPanoV.value.toArray(), P = new THREE.Matrix4().makePerspective(-.5, .5, v1 * .5, v0 * .5, .5, 2600), eye = new THREE.Vector3(0, WATER, 0); this.r.setRenderTarget(t); this.r.clear();
+    [[1, 0], [0, 1], [-1, 0], [0, -1]].forEach(([x, z], i) => { const view = new THREE.Matrix4().lookAt(eye, eye.clone().add(new THREE.Vector3(x, 0, z)), new THREE.Vector3(0, 1, 0)).setPosition(eye).invert(), VP = P.clone().multiply(view); u.uVP.value = VP; u.uIVP.value.copy(VP).invert(); u.uCam.value.copy(eye); t.viewport.set(i * S, 0, S, H); this.r.setRenderTarget(t); this.r.render(this.scene, this.cam); });
+    this.scene.children.forEach((m, i) => { m.visible = was[i]; }); u.uVP.value = keep.vp; u.uCam.value.copy(keep.cam); u.uGust.value = keep.g; u.tPano.value = t.texture; this.r.setRenderTarget(null);
+  }
+  // Something touched the water here.
+  ripple(x, z, k, t) { const L = this.u.uRipple.value, i = this.rip = ((this.rip ?? -1) + 1) % L.length; L[i].set(x, z, t, k); }
+
   // ---- targets ------------------------------------------------------------------------------------------------------
   resize(w, h, scale) {
     this.outW = w; this.outH = h; this.scale = scale; const rw = Math.max(16, Math.round(w * scale)), rh = Math.max(16, Math.round(h * scale)), H = THREE.HalfFloatType, N = THREE.NearestFilter, Li = THREE.LinearFilter; this.rw = rw; this.rh = rh;
@@ -192,7 +206,7 @@ export class Renderer {
     this.tMain = rt(rw, rh, N, { depthBuffer: true, depthTexture: new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType) }); this.tHalfT = rt(Math.ceil(rw / 2), Math.ceil(rh / 2), N); this.tComp = rt(rw, rh, N); this.hA = rt(w, h); this.hB = rt(w, h);
     this.bl = []; this.bu = []; let bw = w >> 1, bh = h >> 1; for (let i = 0; i < 6 && Math.min(bw, bh) > 4; i++) { this.bl.push(rt(bw, bh)); this.bu.push(rt(bw, bh)); bw >>= 1; bh >>= 1; }
     this.eA ??= rt(1, 1, N); this.eB ??= rt(1, 1, N); this.r.setSize(w, h, false); this.reset = 1;
-    if (!this.m) { const S = (f, u) => this.screen(f, u); this.m = { half: S(G.HALF_FS, { uSteps: U(this.q.shafts), uAO: U(this.q.ao) }), comp: S(G.COMP_FS, { tColor: U(null), tHalf: U(null), uFog: U(.0068) }), taa: S(G.TAA_FS, { tCur: U(null), tHist: U(null) }), down: S(G.DOWN_FS, { t: U(null), uPx: U(new THREE.Vector2()), uFirst: U(0) }), up: S(G.UP_FS, { t: U(null), tB: U(null), uPx: U(new THREE.Vector2()), uK: U(.6) }), expo: S(G.EXPO_FS, { t: U(null), tPrev: U(null), uDt: U(.016) }), fin: S(G.FINAL_FS, { t: U(null), tBloom: U(null), tExpo: U(null), uFade: U(1), uExp: U(1), uBlur: U(0) }) }; }
+    if (!this.m) { const S = (f, u) => this.screen(f, u); this.m = { half: S(G.HALF_FS, { uSteps: U(this.q.shafts), uAO: U(this.q.ao) }), comp: this.screen(G.COMP_FS, { tColor: U(null), tHalf: U(null), uFog: U(.0068) }, { NOBODY: 1, STEPS: this.q.mirror[0].toFixed(1), GROWTH: this.q.mirror[1].toFixed(2), WAVES: this.q.mirror[2].toFixed(1) }), taa: S(G.TAA_FS, { tCur: U(null), tHist: U(null) }), down: S(G.DOWN_FS, { t: U(null), uPx: U(new THREE.Vector2()), uFirst: U(0) }), up: S(G.UP_FS, { t: U(null), tB: U(null), uPx: U(new THREE.Vector2()), uK: U(.6) }), expo: S(G.EXPO_FS, { t: U(null), tPrev: U(null), uDt: U(.016) }), fin: S(G.FINAL_FS, { t: U(null), tBloom: U(null), tExpo: U(null), uFade: U(1), uExp: U(1), uBlur: U(0) }) }; }
   }
 
   setScale(scale) { this.scale = scale; const rw = Math.max(16, Math.round(this.outW * scale)), rh = Math.max(16, Math.round(this.outH * scale)); this.rw = rw; this.rh = rh; this.tMain.setSize(rw, rh); this.tHalfT.setSize(Math.ceil(rw / 2), Math.ceil(rh / 2)); this.tComp.setSize(rw, rh); }
@@ -200,17 +214,25 @@ export class Renderer {
   cull(cam, fwd, planes) {
     const wc = this.wc, n = wc.length / 6, W = this.wood.map(m => m.geometry.attributes.aIdx.array), cnt = [0, 0, 0, 0], q = this.live, cx = cam[0], cy = cam[1], cz = cam[2], P = planes, lod0 = q.near, cap0 = W[0].length, cap1 = W[1].length, thin = q.thin;
     const out = (x, y, z, r) => { for (let i = 0; i < 20; i += 4) if (P[i] * x + P[i + 1] * y + P[i + 2] * z + P[i + 3] < -r) return true; return false; };
-    for (let i = 0, o = 0; i < n; i++, o += 6) { const x = wc[o], y = wc[o + 1], z = wc[o + 2], R = wc[o + 3], dx = x - cx, dy = y - cy, dz = z - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) - R, r = wc[o + 4]; if (d > 1 && r < d * thin) continue; if (d > .3 && out(x, y, z, R + .06)) continue; let l = d < lod0 ? 0 : d < 3.4 ? 1 : d < 11 || r > .16 ? 2 : 3; if (l == 0 && (cnt[0] >= cap0 || r < .006)) l = 1; if (l == 1 && cnt[1] >= cap1) l = 2; W[l][cnt[l]++] = i; }
-    this.wood.forEach((m, i) => this.flush(m, cnt[i])); this.tufts.geometry.instanceCount = cnt[0]; this.tufts.visible = cnt[0] > 0;
-    const alt = cy - this.field.ground(cx, cz); for (const m of this.floor) m.visible = alt < m.reach * .9;
-    const LF = this.leaf, K = this.kinds, c3 = [0, 1, 2].map(() => new Uint32Array(K.length)), tw = this.tw, n0 = q.leaf0, n1 = q.leaf1;
-    for (const c of this.clumps) {
-      const dx = c.c[0] - cx, dy = c.c[1] - cy, dz = c.c[2] - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) - c.R; if (d > .2 && out(c.c[0], c.c[1], c.c[2], c.R)) continue; const k = c.kind;
-      if (d < n0 + .01) { for (let j = 0; j < c.n; j++) { const o = (c.s + j) * 12, e = Math.hypot(tw[o] - cx, tw[o + 1] - cy, tw[o + 2] - cz) - tw[o + 3] * .5; let l = e < n0 ? 0 : 1; const A = LF[l][k].geometry.attributes.aIdx.array; if (l == 0 && c3[0][k] >= A.length) l = 1; LF[l][k].geometry.attributes.aIdx.array[c3[l][k]++] = c.s + j; } }
-      else { const l = d < n1 || !LF[2][k] ? 1 : 2, A = LF[l][k].geometry.attributes.aIdx.array; let a = c3[l][k]; const m = l == 2 && d > q.thinLeaf ? Math.max(1, Math.round(c.n * .62)) : c.n; for (let j = 0; j < m; j++) A[a++] = c.s + j; c3[l][k] = a; }
+    const capW = W.map(a => a.length), wood = (x, y, z, R, r, i, k) => { // k: how much smaller than its original this tree is
+      const dx = x - cx, dy = y - cy, dz = z - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) - R; if (d > 1 && r < d * thin) return; if (d > .3 && out(x, y, z, R + .06)) return;
+      let l = d < lod0 ? 0 : d < 3.4 * k ? 1 : d < 11 * k || r > .16 ? 2 : 3; if (l == 0 && (cnt[0] >= cap0 || r < .006)) l = 1; if (l == 1 && cnt[1] >= cap1) l = 2; if (cnt[l] < capW[l]) W[l][cnt[l]++] = i; };
+    for (let i = 0, o = 0; i < n; i++, o += 6) wood(wc[o], wc[o + 1], wc[o + 2], wc[o + 3], wc[o + 4], i, 1);
+    const LF = this.leaf, K = this.kinds, c3 = [0, 1, 2].map(() => new Uint32Array(K.length)), tw = this.tw, n0 = q.leaf0, n1 = q.leaf1, AR = LF.map(row => row.map(m => m && m.geometry.attributes.aIdx.array));
+    const leaf = (x, y, z, R, c, id, k, share, X) => {
+      const dx = x - cx, dy = y - cy, dz = z - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) - R; if (d > .2 && out(x, y, z, R)) return; const f = c.kind, N = share < 1 ? Math.max(1, Math.round(c.n * share)) : c.n;
+      if (d < n0 + .01) { for (let j = 0; j < N; j++) { const o = (c.s + j) * 12, p = X ? X.fwd([tw[o], tw[o + 1], tw[o + 2]]) : null, e = (p ? Math.hypot(p[0] - cx, p[1] - cy, p[2] - cz) : Math.hypot(tw[o] - cx, tw[o + 1] - cy, tw[o + 2] - cz)) - tw[o + 3] * .5 * k; let l = e < n0 ? 0 : 1; if (l == 0 && c3[0][f] >= AR[0][f].length) l = 1; if (c3[l][f] < AR[l][f].length) AR[l][f][c3[l][f]++] = id + c.s + j; } }
+      else { const l = d < n1 * k || !LF[2][f] ? 1 : 2, A = AR[l][f]; let a = c3[l][f]; const m = Math.min(A.length - a, l == 2 && d > q.thinLeaf && !X ? Math.max(1, Math.round(N * .62)) : N); for (let j = 0; j < m; j++) A[a++] = id + c.s + j; c3[l][f] = a; }
+    };
+    for (const c of this.clumps) leaf(c.c[0], c.c[1], c.c[2], c.R, c, 0, 1, 1, null);
+    // the outer belt: whole and thinned when far; close by, the original's own parts, thinned less and less as we come nearer
+    for (const c of this.copies) {
+      const D = Math.hypot(cx - c.X.at[0], cz - c.X.at[2]), v = !out(c.c[0], c.c[1], c.c[2], c.R), far = D >= 15; for (const m of c.meshes) m.visible = v && far; if (far || !v) continue;
+      const w = c.wc, l = c.lc, all = c.g.all, cl = c.g.cl, s = c.X.s, t = smooth(8, 15, D), share = lerp(1, this.q.farLeaf, t); for (let i = 0, o = 0; i < all.length; i++, o += 5) wood(w[o], w[o + 1], w[o + 2], w[o + 3], w[o + 4], c.id + all[i], s); for (let i = 0, o = 0; i < cl.length; i++, o += 4) leaf(l[o], l[o + 1], l[o + 2], l[o + 3], cl[i], c.id, s, share, c.X);
     }
+    this.wood.forEach((m, i) => this.flush(m, cnt[i])); this.tufts.geometry.instanceCount = cnt[0]; this.tufts.visible = cnt[0] > 0;
     LF.forEach((row, l) => row.forEach((m, k) => m && this.flush(m, c3[l][k]))); this.nearLeaves = c3[0].reduce((a, b) => a + b, 0);
-    for (const c of this.copies) { const v = !out(c.x, c.y + c.t.H * .45, c.z, c.R); for (const m of c.meshes) m.visible = v; }
+    const alt = cy - this.field.ground(cx, cz); for (const m of this.floor) m.visible = alt < m.reach * .9;
     for (const m of this.rings) { const s = m.step, v = m.material.uniforms.uRing.value; { v.x = Math.round(cx / s) * s; v.y = Math.round(cz / s) * s; } }
     this.rings[0].visible = this.rings[1].visible = true;
   }

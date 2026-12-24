@@ -1,12 +1,13 @@
 // Grows the forest: every hero tree gets its own species, posture and inhabitants.
 import { rng, v3, clamp, lerp, smooth, quatFromBasis, noise3 } from './math.js';
+import { WATER, shore } from './field.js';
 const { add, sub, mul, mad, dot, cross, len, norm, mix, rot } = v3;
 const UP = [0, 1, 0], TAU = Math.PI * 2;
 
 // bark layer indices, in the order the textures are loaded
 export const MATS = ['oak', 'beech', 'pine', 'spruce', 'plane', 'linden', 'lichen', 'birch', 'dead', 'moss', 'litter', 'soil'];
 export const LEAVES = ['oak', 'beech', 'birch', 'maple', 'linden', 'hornbeam', 'hazel', 'ivy', 'dead', 'fir', 'fern', 'grass'];
-export const TWIGS = ['oak', 'beech', 'birch', 'maple', 'linden', 'hornbeam', 'hazel', 'ivy', 'spruce', 'pine', 'fern', 'polypody'];
+export const TWIGS = ['oak', 'beech', 'birch', 'maple', 'linden', 'hornbeam', 'hazel', 'ivy', 'spruce', 'pine', 'fern', 'polypody', 'reed', 'lily'];
 const M = (n) => MATS.indexOf(n), T = (n) => TWIGS.indexOf(n);
 
 export class Forest {
@@ -104,7 +105,42 @@ const trunkPts = (R, base, H, r0, r1, o) => {
   return p;
 };
 
-export function plant(field) {
+// ---- the outer belt ---------------------------------------------------------------------------------------------------
+// Toward the shore stand turned, scaled and tilted repeats of the trees grown above. They share their originals' bark
+// and leaves in memory, but and the distance field knows how to look them up there, so all of them can be climbed.
+const YOUNG = [['beech', 8.6, -6.2, 17, .12], ['hornbeam', 8.6, 10.4, 15, .11], ['maple', -8.4, -7.8, 17, .12], ['beech', -12, 5.6, 18, .13], ['hornbeam', 7.6, -15.6, 14, .1], ['maple', -4.6, 15.4, 16, .11], ['beech', 21.4, 12, 16, .11], ['linden', -18.4, -6.6, 17, .125], ['beech', 10.8, 16, 15, .1], ['hornbeam', -6.6, -17.4, 15, .11], ['maple', 19.6, -8.6, 16, .11], ['beech', 3, 11.2, 14, .1], ['linden', -11.6, 20.4, 16, .11], ['hornbeam', 11, 1.4, 13, .095]];
+const NAMES = { birch: 'A birch by the lake', beech2: 'A young beech', spruce2: 'A spruce', pine: 'A Scots pine', horn: 'A twisted hornbeam', hazel: 'A hazel' };
+const FOOT = { birch: 1.7, beech2: 1.9, spruce2: 2.1, pine: 2.2, horn: 2.3, hazel: 1 };
+const PIER = 2.62;   // where the trunk lies in the water, seen from the middle of the island
+function belt(field, S) {
+  const R = rng(2024), out = [], taken = [...Object.values(S).map(p => [...p, 3.1]), ...YOUNG.map(y => [y[1], y[2], 2.1]), [-6.4, -7.2, 2], [5.4, -11, 2]];
+  const put = (key, a, e, room, s, o = {}) => { const r = shore(a) - e, x = Math.cos(a) * r, z = Math.sin(a) * r; if (taken.some(t => Math.hypot(t[0] - x, t[1] - z) < t[2] + room)) return false; taken.push([x, z, room]); out.push({ key, x, z, s, a, tilt: o.tilt || 0, rot: R() * TAU, foot: FOOT[key] || 0, base: FOOT[key] ? (([X, Z]) => [X, 0, Z])(S[key == 'spruce2' ? 'pine2' : key]) : null }); return true; };
+  const young = () => 'young' + R.i(YOUNG.length);
+  // a few lean out over the water, looking for light
+  for (let i = 0; i < 11; i++) put(i % 4 == 1 ? 'birch' : young(), i / 11 * TAU + R.g() * .16, R.r(.9, 2.4), 1.6, R.r(.78, 1.05), { tilt: i % 4 == 1 ? R.r(.1, .2) : R.r(.22, .62) });
+  // tall trees between the heart of the wood and the shore
+  const mix = [young, young, young, young, () => 'birch', () => 'beech2', () => 'spruce2', () => 'spruce2', () => 'pine', () => 'horn'];
+  for (let i = 0, n = 0; i < 1600 && n < 38; i++) { const a = R() * TAU, r = lerp(22, shore(a) - 2.6, Math.sqrt(R())); const k = mix[n % mix.length](); if (put(k, a, shore(a) - r, 2.1, k == 'pine' || k == 'horn' ? R.r(.8, 1) : R.r(.85, 1.2), { tilt: k.startsWith('young') ? Math.abs(R.g()) * .1 : 0 })) n++; }
+  // and an understory that closes the view: hazel, and spruces still in their first decades
+  for (let i = 0, n = 0; i < 2400 && n < 40; i++) { const a = R() * TAU, e = lerp(1.2, 14, Math.pow(R(), 1.35)), sp = n % 5 < 2; if (put(sp ? 'spruce2' : 'hazel', a, e, 1.05, sp ? R.r(.2, .42) : R.r(.7, 1.2))) n++; }
+  // a scattering of the same in the heart of the wood, clear of the place where the game begins
+  for (let i = 0, n = 0; i < 900 && n < 15; i++) { const a = R() * TAU, r = R.r(6.5, 24), x = Math.cos(a) * r, z = Math.sin(a) * r, sp = n % 5 > 2; if (Math.hypot(x + 7, z - 13) < 4 || Math.hypot(x + 6.6, z - 8.6) < 4) continue; if (put(sp ? 'spruce2' : 'hazel', a, shore(a) - r, .9, sp ? R.r(.16, .3) : R.r(.45, .85))) n++; }
+  return out;
+}
+function raise(F, field, plan) {
+  for (const c of plan) {
+    const t = F.trees.find(t => t.key == c.key), s = c.s, h = c.rot / 2, k = Math.sin(c.tilt / 2);
+    // turn about the trunk, then lean outward: tilt axis lies along the shore
+    const T = [Math.sin(c.a) * k, 0, -Math.cos(c.a) * k, Math.cos(c.tilt / 2)], Y = [0, Math.sin(h), 0, Math.cos(h)], q = [T[3] * Y[0] + T[0] * Y[3] + T[1] * Y[2] - T[2] * Y[1], T[3] * Y[1] - T[0] * Y[2] + T[1] * Y[3] + T[2] * Y[0], T[3] * Y[2] + T[0] * Y[1] - T[1] * Y[0] + T[2] * Y[3], T[3] * Y[3] - T[0] * Y[0] - T[1] * Y[1] - T[2] * Y[2]];
+    const turn = (v, w) => { const [a, b, d] = q, e = 2 * (b * v[2] - d * v[1]), f = 2 * (d * v[0] - a * v[2]), g = 2 * (a * v[1] - b * v[0]); return [v[0] + w * e + b * g - d * f, v[1] + w * f + d * e - a * g, v[2] + w * g + a * f - b * e]; };
+    const y = c.y ?? field.ground(c.x, c.z), B = t.base, X = { s, q, src: B, at: [c.x, y, c.z], proto: t.id, bush: c.key == 'hazel' || s < .5, turn: (v) => turn(v, q[3]), fwd: (p) => { const v = turn([(p[0] - B[0]) * s, (p[1] - B[1]) * s, (p[2] - B[2]) * s], q[3]); return [v[0] + c.x, v[1] + y, v[2] + c.z]; }, back: (x, Y, z) => { const v = turn([x - c.x, Y - y, z - c.z], -q[3]); return [v[0] / s + B[0], v[1] / s + B[1], v[2] / s + B[2]]; } };
+    let a = [1e9, 1e9], b = [-1e9, -1e9]; X.top = -1e9; for (const h of F.branches) if (h.tree == t.id) for (const e of [h.pts[0], h.pts[h.pts.length >> 1], h.pts[h.pts.length - 1]]) { const p = X.fwd(e); a = [Math.min(a[0], p[0]), Math.min(a[1], p[2])]; b = [Math.max(b[0], p[0]), Math.max(b[1], p[2])]; X.top = Math.max(X.top, p[1] + .6); }
+    X.mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; X.reach = Math.hypot(b[0] - a[0], b[1] - a[1]) / 2 + .3;
+    const tree = F.tree({ name: NAMES[c.key] || t.name, key: 'belt', base: X.at, H: t.H * s, mat: t.mat, moss: t.moss, leaf: t.leaf, tint: t.tint, copy: X }); X.tree = tree.id; F.copies.push(X);
+  }
+}
+
+export function plant(field, opt = {}) {
   const F = new Forest();
   // where the trees stand (x, z); mounds are raised before anything grows
   const S = {
@@ -112,7 +148,7 @@ export function plant(field) {
   };
   for (const k in S) { const [x, z] = S[k]; field.mounds.push([x, z, k == 'oak' ? 5.2 : 2.3, k == 'oak' ? .8 : .3]); }
   field.mounds.push([-9.4, 1.6, 2.4, .35], [8, 12.3, 1.8, .3]);
-  field.buildGround(); F.groundAt = (x, z) => field.ground(x, z);
+  field.buildGround(); const plan = belt(field, S); field.stamp(plan.filter(c => c.foot)); F.groundAt = (x, z) => field.ground(x, z);
   const base = (k) => [S[k][0], field.ground(...S[k]), S[k][1]];
 
   { // 1. The old oak: many centuries, wide and heavy, moss and ferns on limbs as thick as trees, a hollow to sit in
@@ -205,7 +241,7 @@ export function plant(field) {
     [[-.62, .1], [.55, -.35]].forEach(([dx, dz]) => { const m = F.branch(t, 0, spine(R, at(tr.pts, .86).p, [dx, 1, dz], 16.5, .33, .04, .17, { gnarl: .2, up: .42, taper: .9 }), { wob: .16, flex1: .3, parent: tr.id }); crown(F, R, t, m, { n: 14, from: .12, to: .97, twig: 'oak', size: .48, thick: .0185, wob: .18, limb: { gnarl: .36, up: .16 }, twiglet: { gnarl: .5, up: .3 }, length: (u, R) => lerp(6, 1.8, u) * R.r(.8, 1.15), angle: (u, R) => lerp(1.2, .5, u) + R.g() * .1, density: 1.9, sub: .4, density3: 3, bare: .2, leafy }); });
   }
   // young trees reaching for the light in between: the footbridges of the canopy
-  [['beech', 8.6, -6.2, 17, .12], ['hornbeam', 8.6, 10.4, 15, .11], ['maple', -8.4, -7.8, 17, .12], ['beech', -12, 5.6, 18, .13], ['hornbeam', 7.6, -15.6, 14, .1], ['maple', -4.6, 15.4, 16, .11], ['beech', 21.4, 12, 16, .11], ['linden', -18.4, -6.6, 17, .125], ['beech', 10.8, 16, 15, .1], ['hornbeam', -6.6, -17.4, 15, .11], ['maple', 19.6, -8.6, 16, .11], ['beech', 3, 11.2, 14, .1], ['linden', -11.6, 20.4, 16, .11], ['hornbeam', 11, 1.4, 13, .095]].forEach(([k, x, z, H, r], i) => {
+  YOUNG.forEach(([k, x, z, H, r], i) => {
     const R = rng(300 + i * 7), p = [x, field.ground(x, z), z], hb = k == 'hornbeam', t = F.tree({ name: 'A young ' + k, key: 'young' + i, base: p, H, mat: M(k == 'linden' ? 'linden' : 'beech'), moss: .22, leaf: k, tint: () => k == 'maple' ? [.82, .78, .7] : hb ? [.74, .75, .74] : [.92, .94, .95] });
     const tr = F.branch(t, 0, trunkPts(R, p, H, r, .012, { gnarl: .1, up: .2, taper: .9, flare: .5, ds: .16, lean: [R.g() * .08, R.g() * .08] }), { wob: .05, flex1: .6 });
     crown(F, R, t, tr, { n: 19, from: .2, to: .985, twig: k, size: k == 'maple' ? .58 : .5, thick: .011, wob: .04, flat: true, limb: { gnarl: .18, up: .06, droop: .14 }, twiglet: { gnarl: .22, level: .8 }, length: (u, R) => lerp(3.7, .9, Math.pow(u, 1.3)) * R.r(.75, 1.15), angle: (u, R) => lerp(1.3, .5, u) + R.g() * .1, density: 2, sub: .42, density3: 2.8, bare: .2, flatten: .3, lift: .02, leafy });
@@ -221,6 +257,15 @@ export function plant(field) {
     t.log = pts;
   }
   { const R = rng(151), t = F.tree({ name: 'Fallen branches', key: 'sticks', base: [0, 0, 0], H: 1, mat: M('oak'), moss: .35, leaf: null }); for (let i = 0; i < 130; i++) { const a = R() * TAU, q = 3 + 25 * Math.sqrt(R()), x = Math.cos(a) * q, z = Math.sin(a) * q, L = R.r(.35, 1.9), r = R.r(.007, .018) + L * .008, d = R() * TAU, pts = spine(R, [x, 0, z], [Math.cos(d), 0, Math.sin(d)], L, r, r * .4, .09, { gnarl: .55 }); for (const p of pts) p[1] = field.ground(p[0], p[2]) + r * .7 + (p[1]) * .35; const b = F.branch(t, 1, pts, { wob: .15, mat: M(['oak', 'beech', 'dead', 'birch'][R.i(4)]), moss: R.r(0, .7) }); if (L > .8) for (let j = 0; j < 3; j++) { const e = at(pts, R.r(.3, .9)); F.branch(t, 2, spine(R, e.p, [R.g(), .35, R.g()], R.r(.15, .5), e.r * .6, .003, .07, { gnarl: .6 }), { mat: b.mat, moss: b.moss }); } } }
+  { // 14. A trunk that slid into the lake long ago: a pier for squirrels
+    const R = rng(163), a = PIER, d = [Math.cos(a), 0, Math.sin(a)], r = shore(a), p0 = [d[0] * (r - 4.4), 0, d[2] * (r - 4.4)], p1 = [d[0] * (r + 7.6) - d[2] * 1.6, WATER - .16, d[2] * (r + 7.6) + d[0] * 1.6]; p0[1] = field.ground(p0[0], p0[2]) + .34;
+    const t = F.tree({ name: 'The drowned trunk', key: 'pier', base: p0, H: 2, mat: M('dead'), moss: .5, leaf: null, tint: () => [.7, .66, .6] }), pts = [];
+    for (let i = 0; i <= 62; i++) { const q = i / 62, m = mix(p0, p1, q); pts.push([m[0] + Math.sin(q * 5) * .1, m[1] + .16 * Math.sin(q * Math.PI) + Math.sin(q * 7) * .03, m[2] + Math.sin(q * 4 + 1) * .12, lerp(.33, .15, q)]); }
+    F.branch(t, 0, pts, { wob: .2 }); const l = norm(sub(p1, p0));
+    for (let i = 0; i < 9; i++) { const z = i * TAU / 9 + R() * .3, s = rot(norm(cross(l, UP)), l, z); F.branch(t, 1, spine(R, mad(pts[1], l, .1), add(s, mul(l, -.4)), R.r(.4, .9), .1, .016, .07, { gnarl: .7 }), { wob: .3, moss: .4 }); }
+    for (const [q, z, L] of [[.34, 1.2, 1.5], [.5, 2.2, 1.1], [.62, .9, 1.9], [.74, 1.9, 1.5], [.86, 1.3, 1.1]]) { const e = at(pts, q), s = rot(norm(cross(l, UP)), l, -z), b = F.branch(t, 1, spine(R, e.p, add(s, mul(l, .45)), L, .05, .012, .08, { gnarl: .45, up: .12 }), { wob: .2, moss: .2 }); for (let j = 0; j < 3; j++) { const f = at(b.pts, R.r(.35, .9)); F.branch(t, 2, spine(R, f.p, add(mul(f.d, .6), sideways(f.d, R() * TAU)), R.r(.25, .8), .011, .004, .07, { gnarl: .6 }), { moss: .1 }); } }
+  }
+  F.belt = plan; F.copies = []; if (opt.belt !== false) raise(F, field, plan);
   return F;
 }
 
@@ -261,14 +306,19 @@ export function inhabit(F, field) {
   for (let i = 0; i < 15; i++) bracket('snag', 1.1 + i * .27 + R.g() * .1, .4 + R.g() * .5 + (i % 3) * .5, R.r(.09, .24), 0);
   for (let i = 0; i < 6; i++) bracket('birch', 1.6 + i * .8, 2 + R.g() * 1.1, R.r(.07, .13), 0);
   { const t = find('log'); for (let g = 0; g < 10; g++) { const q = R.r(.06, .94), z = R.g() * .9; for (let i = 0; i < 9; i++) { const e = at(t.log, clamp(q + R.g() * .012, 0, 1)), a = z + R.g() * .3; const p = project([e.p[0] + R.g() * .05, e.p[1] + Math.cos(a) * e.r, e.p[2] + Math.sin(a) * e.r]); field.grad(p[0], p[1], p[2], .02, n); F.props.push({ kind: 1, p, n: norm(add(mul(n, .5), [R.g() * .2, .9, R.g() * .2])), s: R.r(.022, .05), a: R() * TAU }); } } }
-  for (let g = 0; g < 26; g++) { const x = R.r(-26, 26), z = R.r(-26, 26); for (let i = 0; i < 1 + R.i(5); i++) { const X = x + R.g() * .3, Z = z + R.g() * .3, y = field.ground(X, Z); if (field.wood(X, y + .05, Z) < .06) continue; F.props.push({ kind: 1, p: [X, y, Z], n: norm([R.g() * .2, 1, R.g() * .2]), s: R.r(.03, .075), a: R() * TAU }); } }
+  if (F.copies.length) field.setCopies(F.copies);   // everything planted from here on keeps clear of the outer belt too
+  for (let g = 0; g < 34; g++) { const x = R.r(-31, 31), z = R.r(-31, 31); for (let i = 0; i < 1 + R.i(5); i++) { const X = x + R.g() * .3, Z = z + R.g() * .3, y = field.ground(X, Z); if (field.wood(X, y + .05, Z) < .06) continue; F.props.push({ kind: 1, p: [X, y, Z], n: norm([R.g() * .2, 1, R.g() * .2]), s: R.r(.03, .075), a: R() * TAU }); } }
   // the fern understory gathers in drifts
   const floor = { id: F.trees.length, name: 'floor', key: 'floor', base: [0, 0, 0] }; F.trees.push(floor); const cells = new Map();
-  for (let i = 0; i < 1900; i++) {
-    const x = R.r(-40, 40), z = R.r(-40, 40), m = noise3(x * .16 + 9, 2.2, z * .16) + noise3(x * .5, 5, z * .5) * .4; if (m < .02 + R() * .3) continue;
+  for (let i = 0; i < 6400; i++) {
+    const x = R.r(-43, 43), z = R.r(-43, 43), m = noise3(x * .16 + 9, 2.2, z * .16) + noise3(x * .5, 5, z * .5) * .4, e = field.inland(x, z); if (e < .7 || Math.hypot(x + 7, z - 13) < 1.5 || m < (.02 + R() * .3) * clamp((e - 1) / 9, .1, 1)) continue;
     const y = field.ground(x, z); if (field.wood(x, y + .1, z) < .16) continue; field.grad(x, y, z, .1, n);
     const k = Math.floor(x / 4) + ',' + Math.floor(z / 4); if (!cells.has(k)) cells.set(k, F.clump(floor, T('fern')));
     F.twig(cells.get(k), T('fern'), [x, y - .02, z], [R.g(), .02, R.g()], norm([n[0], n[1] + .4, n[2]]), R.r(.45, 1.0), .5, R());
   }
+  // along the water: beds of reed, and water lilies in the sheltered shallows
+  const near = (kind, x, z) => { const k = kind + Math.floor(x / 3) + ',' + Math.floor(z / 3); if (!cells.has(k)) cells.set(k, F.clump(floor, T(kind))); return cells.get(k); }, Q = rng(29);
+  for (let i = 0; i < 5200; i++) { const a = Q() * TAU, e = Q.r(-3.4, .35), r = shore(a) - e, x = Math.cos(a) * r, z = Math.sin(a) * r, y = field.ground(x, z), bed = noise3(Math.cos(a) * 3.1 + 7, 1, Math.sin(a) * 3.1) + .3 * noise3(x * .6, 3, z * .6); if (bed < .1 || y < WATER - .85 || y > WATER + .1 || field.wood(x, WATER, z) < .12) continue; F.twig(near('reed', x, z), T('reed'), [x, y - .04, z], [Q.g() * .09, 1, Q.g() * .09], [Q.g(), .02, Q.g()], Q.r(1.25, 1.95) * (.8 + .4 * clamp(bed * 1.5, 0, 1)), .55, Q()); }
+  for (let i = 0; i < 1500; i++) { const a = Q() * TAU, e = -Q.r(1.8, 8), r = shore(a) - e, x = Math.cos(a) * r, z = Math.sin(a) * r, y = field.ground(x, z), bed = noise3(Math.cos(a) * 2.3 - 5, 4, Math.sin(a) * 2.3); if (bed < .22 || y > WATER - .3 || y < WATER - 1.7 || field.wood(x, WATER, z) < .2) continue; F.twig(near('lily', x, z), T('lily'), [x, WATER + .004, z], [Q.g(), 0, Q.g()], [0, 1, 0], Q.r(.42, .72), 0, Q()); }
   return F;
 }

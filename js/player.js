@@ -1,19 +1,20 @@
 // The squirrel. It sticks to the distance field, so trunks, undersides and twigs are all just "floor".
 import { v3, clamp, lerp, smooth } from './math.js';
+import { WATER } from './field.js';
 const { add, sub, mul, mad, dot, cross, len, norm, mix, rot } = v3, UP = [0, 1, 0];
-const EYE = .088, REACH = 8, G = 6.2, LIMIT = 31;
+const EYE = .088, REACH = 8, G = 6.2;
 
 export class Player {
   constructor(field) {
-    this.f = field; this.p = [0, 0, 0]; this.n = [0, 1, 0]; this.fwd = [0, 0, -1]; this.pitch = 0; this.v = [0, 0, 0]; this.air = false; this.airT = 0; this.phase = 0; this.eye = [0, 0, 0]; this.speed = 0; this.flex = 0; this.x = 0; this.xv = 0; this.dip = 0; this.dipV = 0; this.aim = null; this.aimT = 0; this.on = { step() {}, leap() {}, land() {} }; this.g = [0, 1, 0]; this.r = 1; this.shakeAt = [0, 0, 0]; this.view = { p: [0, 0, 0], f: [0, 0, -1], up: UP, fov: 1.2 }; this.fov = 1.2; this.motion = .7; this.raise = 0; this.lift = null; this.g8 = { mode: 'bound', phi: 0, stride: .5, moving: 0, arc: 0, nod: 0, roll: 0, still: 0 };
+    this.f = field; this.p = [0, 0, 0]; this.n = [0, 1, 0]; this.fwd = [0, 0, -1]; this.pitch = 0; this.v = [0, 0, 0]; this.air = false; this.airT = 0; this.phase = 0; this.eye = [0, 0, 0]; this.speed = 0; this.flex = 0; this.x = 0; this.xv = 0; this.dip = 0; this.dipV = 0; this.aim = null; this.aimT = 0; this.on = { step() {}, leap() {}, land() {}, splash() {}, stroke() {} }; this.swim = false; this.stroke = 0; this.g = [0, 1, 0]; this.r = 1; this.shakeAt = [0, 0, 0]; this.view = { p: [0, 0, 0], f: [0, 0, -1], up: UP, fov: 1.2 }; this.fov = 1.2; this.motion = .7; this.raise = 0; this.lift = null; this.g8 = { mode: 'bound', phi: 0, stride: .5, moving: 0, arc: 0, nod: 0, roll: 0, still: 0 };
   }
   // Put the squirrel on the nearest surface to p, facing d.
   place(p, d, pitch = 0) {
     this.p = p.slice(); for (let i = 0; i < 40; i++) { const s = this.f.sd(...this.p); if (Math.abs(s) < .002) break; this.f.grad(...this.p, .02, this.g); this.p = mad(this.p, this.g, -s * .8); }
-    this.n = this.normal().slice(); this.fwd = this.tangent(d); this.pitch = pitch; this.air = false; this.v = [0, 0, 0]; this.eye = mad(this.p, this.n, EYE); this.sense();
+    this.n = this.normal().slice(); this.fwd = this.tangent(d); this.pitch = pitch; this.air = this.swim = false; this.v = [0, 0, 0]; this.eye = mad(this.p, this.n, EYE); this.sense();
   }
   tangent(d) { let t = mad(d, this.n, -dot(d, this.n)); if (len(t) < .05) t = mad(UP, this.n, -this.n[1]); if (len(t) < .05) t = cross(this.n, [1, 0, 0]); return norm(t); }
-  sense() { this.f.sd(...this.p); const N = this.f.near; this.r = N.branch < 0 ? 9 : N.r; this.flex = this.f.flexNear(); this.branch = N.branch; this.seg = N.seg; }
+  sense() { this.f.sd(...this.p); const N = this.f.near; this.r = N.branch < 0 ? 9 : N.r; this.flex = this.f.flexNear(); this.branch = N.branch; this.copy = N.copy; if (N.branch >= 0 && N.r < .16) this.along = this.f.axis(); }
   normal() { this.sense(); return this.f.grad(...this.p, clamp(this.r * .7, .012, .07), this.g); }
   turnTo(N, k, max = 9) { // rotate the whole body so its up moves toward N, carrying the heading along
     const c = clamp(dot(this.n, N), -1, 1); if (c > .999999) return; let ax = cross(this.n, N); if (len(ax) < 1e-4) ax = cross(this.n, this.fwd); ax = norm(ax); const a = Math.min(Math.acos(c) * k, max); this.n = norm(rot(this.n, ax, a)); this.fwd = this.tangent(rot(this.fwd, ax, a));
@@ -23,7 +24,7 @@ export class Player {
   target() {
     const d = this.look(), o = this.eye, s = norm(cross(d, this.n)), u = cross(s, d);
     for (const [a, b] of [[0, 0], [.035, 0], [-.035, 0], [0, .035], [0, -.035], [.075, .03], [-.075, .03], [.05, -.07], [-.05, -.07], [0, .09]]) {
-      const q = norm(add(d, add(mul(s, a), mul(u, b)))), t = this.f.ray(o, q, REACH, .1); if (t < .35) { if (t > 0 && a == 0 && b == 0 && !this.air) return null; continue; } const T = mad(o, q, t); if (Math.hypot(T[0], T[2]) > LIMIT) continue; return { p: T, d: t };
+      const q = norm(add(d, add(mul(s, a), mul(u, b)))), t = this.f.ray(o, q, REACH, .1); if (t < .35) { if (t > 0 && a == 0 && b == 0 && !this.air) return null; continue; } const T = mad(o, q, t); if (T[1] < WATER + .03) continue; return { p: T, d: t };
     }
     return null;
   }
@@ -37,7 +38,7 @@ export class Player {
   }
   update(dt, inp, wind) {
     this.fwd = norm(rot(this.fwd, this.n, -inp.yaw)); this.pitch = clamp(this.pitch + inp.pitch, -1.42, 1.45);
-    if (this.air) this.fly(dt, inp); else this.crawl(dt, inp);
+    if (this.swim) this.paddle(dt, inp); else if (this.air) this.fly(dt, inp); else this.crawl(dt, inp);
     // branch spring under our weight, and the body's own suspension
     const K = 170, C = 3.4; this.xv += (-K * this.x - C * this.xv) * dt; this.x += this.xv * dt; this.dipV += (-260 * this.dip - 24 * this.dipV) * dt; this.dip += this.dipV * dt;
     this.aimT -= dt; if (this.aimT < 0) { this.aim = this.air ? null : this.target(); this.aimT = .09; }
@@ -65,15 +66,18 @@ export class Player {
     let want = [0, 0, 0]; if (m > .02) want = mul(norm(add(mul(this.fwd, inp.y), mul(side, inp.x))), top);
     // On slender branches: drift gently toward the upper side and line up with the wood, as a squirrel would.
     if (m > .02 && this.r < .16 && this.branch >= 0) {
-      const S = this.f.S, o = this.f.near.seg >= 0 ? this.seg * 8 : 0; let ax = norm([S[o + 4] - S[o], S[o + 5] - S[o + 1], S[o + 6] - S[o + 2]]); const slim = 1 - smooth(.04, .16, this.r); if (dot(ax, this.fwd) < 0) ax = mul(ax, -1);
+      let ax = this.along; const slim = 1 - smooth(.04, .16, this.r); if (dot(ax, this.fwd) < 0) ax = mul(ax, -1);
       const al = dot(ax, this.fwd); if (al > .55 && inp.y > .5 && Math.abs(inp.yaw) < .002) this.fwd = this.tangent(mix(this.fwd, ax, 1 - Math.exp(-dt * 2.2 * slim * inp.y)));
       if (Math.abs(inp.x) < .3 && Math.abs(ax[1]) < .8) { let u = mad(UP, ax, -ax[1]); u = mad(u, this.n, -dot(u, this.n)); const l = len(u); if (l > .02) want = add(want, mul(u, .75 * slim * Math.min(1, l * 2))); }
     }
     this.v = mix(this.v, want, 1 - Math.exp(-dt * 9)); this.v = mad(this.v, this.n, -dot(this.v, this.n)); this.speed = len(this.v); this.stride(dt, m, inp.run); const pace = this.pulse();
     if (this.speed > .01) {
       const steps = Math.ceil(this.speed * pace * dt / .012); for (let i = 0; i < steps; i++) {
-        let q = mad(this.p, this.v, dt * pace / steps); const rad = Math.hypot(q[0], q[2]); if (rad > LIMIT) { q[0] *= LIMIT / rad; q[2] *= LIMIT / rad; }
-        for (let k = 0; k < 3; k++) { const s = this.f.sd(...q); if (Math.abs(s) < .0006) break; this.f.grad(...q, .008, this.g); q = mad(q, this.g, -clamp(s, -.05, .05)); } this.p = q;
+        let q = mad(this.p, this.v, dt * pace / steps);
+        for (let k = 0; k < 3; k++) { const s = this.f.sd(...q); if (Math.abs(s) < .0006) break; this.f.grad(...q, .008, this.g); q = mad(q, this.g, -clamp(s, -.05, .05)); }
+        // at the water's edge a squirrel turns along the shore rather than getting its feet wet
+        if (q[1] < WATER + .012 && q[1] < this.p[1]) { let u = norm(mad(UP, this.g, -this.g[1])); const d = dot(this.v, u); if (d < 0) this.v = mad(this.v, u, -d * 1.02); if (len(this.v) < .02) break; continue; }
+        this.p = q;
         this.v = mad(this.v, this.g, -dot(this.v, this.g) * .9);
       }
     } else { const s = this.f.sd(...this.p); if (Math.abs(s) > .001) { this.f.grad(...this.p, .01, this.g); this.p = mad(this.p, this.g, -s * .5); } }
@@ -87,11 +91,23 @@ export class Player {
     const L = len(this.v) * dt, steps = Math.max(1, Math.ceil(L / .03)); let hit = false;
     for (let i = 0; i < steps && !hit; i++) { this.p = mad(this.p, this.v, dt / steps); const s = this.f.sd(...this.p); if (s < .012 && (this.airT > .13 || s < -.01) && this.airT > .05 && (!this.goal || this.f.near.r > .011 || len(sub(this.p, this.goal.p)) < .14)) hit = true; }
     if (this.goal && this.airT >= this.T) { hit = true; this.v = [this.v0[0], this.v0[1] - G * this.T, this.v0[2]]; }
-    const rad = Math.hypot(this.p[0], this.p[2]); if (rad > LIMIT + 1) { this.p[0] *= (LIMIT + 1) / rad; this.p[2] *= (LIMIT + 1) / rad; }
+    if (!hit && this.p[1] < WATER - .02 && this.f.ground(this.p[0], this.p[2]) < WATER - .07) { // in it goes
+      const imp = len(this.v); this.swim = true; this.swimT = 0; this.goal = null; this.p[1] = WATER; this.v = mul([this.v[0], 0, this.v[2]], .35); this.dipV -= Math.min(2.2, imp * .3); this.on.splash(this.p, imp); return;
+    }
     if (this.p[1] < this.f.ground(this.p[0], this.p[2]) - .3) { this.p[1] = this.f.ground(this.p[0], this.p[2]) + .05; hit = true; }
     if (!hit) { const t = this.goal ? this.goal.p : null; if (this.airT > .12) this.turnTo(t && this.airT < 1.2 ? UP : UP, 1 - Math.exp(-dt * 2.6)); return; }
     const imp = Math.min(8, len(this.v)); this.v = mul(norm(this.v), imp); this.air = false; for (let i = 0; i < 8; i++) { const s = this.f.sd(...this.p); if (Math.abs(s) < .001) break; this.f.grad(...this.p, .012, this.g); this.p = mad(this.p, this.g, -s); }
     this.sense(); this.xv -= imp * .16 * this.flex; this.dipV -= imp * .16; this.v = mul(this.v, .18); this.shakeAt = this.p.slice(); this.on.land(imp, this.r, this.flex, this.branch); this.goal = null;
+  }
+  // Squirrels can swim, and head straight for land. Left alone, ours does; steering helps, but not out into the lake.
+  paddle(dt, inp) {
+    this.swimT += dt; this.airT = 1; this.turnTo(UP, 1 - Math.exp(-dt * 5)); const side = cross(this.fwd, this.n), m = Math.min(1, Math.hypot(inp.x, inp.y)), r = Math.hypot(this.p[0], this.p[2]) || 1, home = [-this.p[0] / r, 0, -this.p[2] / r], out = -this.f.inland(this.p[0], this.p[2]);
+    let want = m > .05 ? mul(norm(add(mul(this.fwd, inp.y), mul(side, inp.x))), .85 * m) : mul(home, .5); want[1] = 0; const away = -dot(want, home); if (away > 0) want = mad(want, home, away * smooth(1.5, 4, out)); if (out > 4) want = mad(want, home, .4);
+    if (m < .05 && Math.abs(inp.yaw) < .001) { const a = Math.atan2(dot(cross(this.fwd, home), this.n), dot(this.fwd, home)); this.fwd = norm(rot(this.fwd, this.n, clamp(a, -1, 1) * dt * .8)); }
+    this.v = mix(this.v, want, 1 - Math.exp(-dt * 2.2)); this.v[1] = 0; this.speed = len(this.v); const was = this.stroke; this.stroke += dt * (1.1 + this.speed * 1.3); if (Math.floor(was * 2) != Math.floor(this.stroke * 2)) this.on.stroke(this.p, this.speed);
+    const q = mad(this.p, this.v, dt); q[1] = WATER - .034 + .006 * Math.sin(this.stroke * 6.283 * 2) + .004 * Math.sin(this.swimT * 2.1);
+    const deep = this.f.ground(q[0], q[2]), wood = this.f.wood(q[0], WATER, q[2]), leave = () => { this.swim = this.air = false; for (let i = 0; i < 24; i++) { const s = this.f.sd(...this.p); if (Math.abs(s) < .001) break; this.f.grad(...this.p, .012, this.g); this.p = mad(this.p, this.g, -s * .9); } this.sense(); this.v = mul(this.v, .5); this.on.land(.8, this.r, this.flex, this.branch); };
+    this.p = q; if (deep > WATER - .05) { this.p[1] = deep + .01; leave(); } else if (wood < .05) { this.p[1] = WATER + .03; leave(); }
   }
   camera(dt, wind) {
     this.raise += ((this.air || !this.lift ? 0 : this.lift(this.branch, this.r)) - this.raise) * (1 - Math.exp(-dt * 5));

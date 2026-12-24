@@ -69,6 +69,28 @@ function ivy(rects, lod) {
   const R = rng(41), g = new Geo(); for (let i = 0; i < 9; i++) { const a = i * 2.4, r = .14 * Math.sqrt(i) , p = [Math.cos(a) * r, Math.sin(a) * r, .02 + R() * .05], z = R.g() * .7; g.leaf(p, [Math.sin(z), Math.cos(z), .25 + R() * .25], [R.g() * .4, -.2 + R.g() * .35, 1], .3 * R.r(.65, 1.15), rects[i % rects.length], LEAVES.indexOf('ivy'), lod ? 1 : 3, R(), { flat: lod > 0, fold: .1, curl: .35 }); }
   return g;
 }
+// a tuft of common reed, one unit tall: canes, long arching leaves, and last year's plumes
+function reed(rects, lod) {
+  const R = rng(47), g = new Geo(), layer = LEAVES.indexOf('grass');
+  for (let i = 0; i < 6; i++) {
+    const a = i * 2.4, q = .035 + .05 * Math.sqrt(i), h = R.r(.68, .96), c = curve([Math.cos(a) * q, -.06, Math.sin(a) * q], [Math.cos(a) * .05 + R.g() * .04, 1, Math.sin(a) * .05 + R.g() * .04], h, lod ? 1 : 5, [R.g() * .07, 0, R.g() * .07], R, .015), plume = i % 3 != 2;
+    if (lod) { const d = sub(c[1], c[0]); g.needle(c[0], d, [Math.cos(a), 0, Math.sin(a)], h, .0052, R(), 1, [0, 0, 0]); } else g.stem(c, .0030, .0017, R());
+    const n = 5; for (let k = 0; k < n; k++) { const e = along(c, Math.min(.995, .3 + k * .155 + R() * .05)), z = a + k * Math.PI + R.g() * .5, o = [Math.cos(z), 0, Math.sin(z)]; g.leaf(e.p, add(mul(e.d, 1.05), mul(o, .8)), add(mul(e.d, .8), mul(o, -.8)), R.r(.24, .37), rects[(i + k) % rects.length], layer, lod ? 2 : 4, R(), { flat: true, fold: 0, curl: R.r(1, 1.9), wide: .62 }); }
+    if (plume) { const e = along(c, .999), m = lod ? 7 : 44, L = R.r(.12, .17), sw = R.g() * 2; for (let k = 0; k < m; k++) { const z = k * 2.4 + sw, t = k / m, b = g.p.length / 3; g.needle(mad(e.p, [0, 1, 0], L * t * .85), add([Math.cos(z) * .55, 1, Math.sin(z) * .55], [.3 * Math.cos(sw), -.1, .3 * Math.sin(sw)]), [Math.cos(z), 0, Math.sin(z)], L * (.42 - .2 * t) * R.r(.7, 1.2), lod ? .012 : .0034, R(), 1, e.p); for (let j = b * 3 + 2; j < g.u.length; j += 3) g.u[j] = -6; } }
+  }
+  return g;
+}
+// water lilies: a handful of floating pads, and on some of them a flower
+function lily(lod) {
+  const R = rng(53), g = new Geo(), N = lod ? 9 : 18;
+  for (let i = 0; i < 6; i++) {
+    const a = i * 2.4 + .4, q = i ? .19 * Math.sqrt(i) + .08 : 0, o = [Math.cos(a) * q, Math.sin(a) * q, .002 * i], r = R.r(.13, .21), t0 = R() * TAU, b = g.p.length / 3; g.vert(o, [0, 0, 1], 0, 0, -4, o, R());
+    for (let k = 0; k <= N; k++) { const u = k / N, z = t0 + .16 + u * (TAU - .32), w = r * (1 + .03 * Math.sin(z * 5 + i)); g.vert([o[0] + Math.cos(z) * w, o[1] + Math.sin(z) * w, o[2] + .004 * Math.sin(z * 3 + i) + .003], norm([Math.cos(z) * -.12, Math.sin(z) * -.12, 1]), u, 1, -4, o, .5); if (k) g.i.push(b, b + k, b + k + 1); }
+    g.area += r * r * 3;
+  }
+  const c = [.17, .13, .012]; for (const [n, el, L, w] of lod ? [[7, .5, .085, .05]] : [[8, .28, .095, .042], [8, .7, .085, .036], [6, 1.1, .065, .028]]) for (let k = 0; k < n; k++) { const z = k / n * TAU + el, d = [Math.cos(z) * Math.cos(el), Math.sin(z) * Math.cos(el), Math.sin(el)], sd = [-Math.sin(z), Math.cos(z), 0], nn = norm(cross(d, sd)), b = g.p.length / 3; for (const [t, x] of [[0, .25], [.5, 1], [1, .06]]) for (const e of [-1, 1]) { const p = add(mad(c, d, L * t), mul(sd, e * x * w * .5)); p[2] += (t == .5 ? -.006 : 0); g.vert(p, nn, e, t, -5, p, .5); } g.i.push(b, b + 1, b + 2, b + 1, b + 3, b + 2, b + 2, b + 3, b + 4, b + 3, b + 5, b + 4); }
+  return g;
+}
 // little plants for the floor; here +Y is up and leaves spread in x,z
 export function floorGeometry(rects) {
   const R = rng(61), leaf = new Geo(); { const nx = 2, nz = 4; for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) leaf.vert([(i / nx - .5) * .48, 0, j / nz], [0, 1, 0], i / nx, j / nz, 0, [0, 0, 0], 0); for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * 3 + i; leaf.i.push(a, a + 3, a + 1, a + 1, a + 3, a + 4); } }
@@ -79,17 +101,17 @@ export function floorGeometry(rects) {
 }
 export function twigGeometry(rects) {
   const out = TWIGS.map((k) => {
-    const lods = [0, 1].map((l) => BROAD[k] ? broad(k, rects[k], l) : k == 'spruce' || k == 'pine' ? conifer(k, rects.fir, l) : k == 'ivy' ? ivy(rects.ivy, l) : fern(k, rects.fern, l));
+    const lods = [0, 1].map((l) => BROAD[k] ? broad(k, rects[k], l) : k == 'spruce' || k == 'pine' ? conifer(k, rects.fir, l) : k == 'ivy' ? ivy(rects.ivy, l) : k == 'reed' ? reed(rects.grass, l) : k == 'lily' ? lily(l) : fern(k, rects.fern, l));
     if (k == 'fern' || k == 'polypody') lods.push(fern(k, rects.fern, 2));
     // bounds of the flat picture used far away
     let b = [1e9, -1e9, 1e9, -1e9]; const p = lods[0].p; for (let i = 0; i < p.length; i += 3) { b[0] = Math.min(b[0], p[i]); b[1] = Math.max(b[1], p[i]); b[2] = Math.min(b[2], p[i + 1]); b[3] = Math.max(b[3], p[i + 1]); }
     const m = .02; b = [b[0] - m, b[1] + m, b[2] - m, b[3] + m];
-    const card = !(k == 'fern' || k == 'polypody' || k == 'ivy');
+    const card = !(k == 'fern' || k == 'polypody' || k == 'ivy' || k == 'lily');
     if (card) { const g = new Geo(), l = TWIGS.indexOf(k); // a gently folded and drooping card
       const xs = [b[0], (b[0] + b[1]) / 2, b[1]], ys = [b[2], (b[2] + b[3]) / 2, b[3]], w = b[1] - b[0], h = b[3] - b[2]; const vee = k == 'pine' ? .5 : .32;
       for (const y of ys) for (const x of xs) { const e = Math.abs(x - xs[1]) / w * 2; g.vert([x, y, -e * w * .5 * vee + .06 - Math.pow((y - b[2]) / h, 2) * .12], [0, 0, 1], (x - b[0]) / w, (y - b[2]) / h, l, [0, 0, 0], .5); }
       for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const a = j * 3 + i; g.i.push(a, a + 1, a + 3, a + 1, a + 4, a + 3); }
-      if (k == 'pine' || k == 'spruce') { const o = g.p.length / 3; for (const y of [ys[0], ys[2]]) for (const x of [xs[0], xs[2]]) g.vert([0, y, x * .7], [1, 0, 0], (x - b[0]) / w, (y - b[2]) / h, l, [0, 0, 0], .5); g.i.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); }
+      if (k == 'pine' || k == 'spruce' || k == 'reed') { const o = g.p.length / 3; for (const y of [ys[0], ys[2]]) for (const x of [xs[0], xs[2]]) g.vert([0, y, x * .7], [1, 0, 0], (x - b[0]) / w, (y - b[2]) / h, l, [0, 0, 0], .5); g.i.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); }
       lods.push(g); }
     return { name: k, lods, box: b, card, area: lods[0].area };
   });

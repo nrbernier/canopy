@@ -140,7 +140,9 @@ export class Paws {
       if (a.wb && a.w && a.st != 'plant') { a.w = add(O, fromB(a.wb)); a.wn = fromB(a.nb); a.wd = fromB(a.db); }   // a lifted paw turns with the body
       const hold = () => a.wb ? a.wb.slice() : toB(sub(a.w || a.p || rest(.027), O)), reset = () => { a.st = 'step'; a.t = 0; a.from2 = hold(); }, stepTo = (goal, T, lift) => { a.t += dt / T; const g = this.ground(goal, 3), t = Math.min(1, a.t); tp = mad(mix(add(O, fromB(a.from2)), g.p, smooth(0, 1, t)), N, lift * Math.sin(t * Math.PI)); a.d = moving ? aim : F; B = [.25 * Math.sin(t * Math.PI), .3, .3, .05]; if (t >= 1) { a.st = 'plant'; a.p = g.p; a.n = g.n; } };
       let tp, tn = N, td = F, tilt = .20, B = null;   // where the pads go, the surface there, the way the digits point, how far the heel is raised, and the bend of the digits when they touch nothing
-      if (P.air) { // stretched out toward the landing, digits spread
+      if (P.swim) { // dog paddle: reach forward near the surface, pull down and back
+        const c = (P.stroke + i * .5) * TAU, r = Math.cos(c), l = Math.sin(c); tp = mad(mad(mad(sh, F, .040 + .017 * r), N, -.034 + (l > 0 ? .007 : .016) * l), S, a.s * .004); a.st = 'air'; a.p = null; td = norm(mad(F, N, -.35 - .3 * l)); tn = norm(sub(N, mul(td, dot(N, td)))); tilt = .05; B = [-.1, .15, .12, .2];
+      } else if (P.air) { // stretched out toward the landing, digits spread
         const go = P.goal ? norm(sub(P.goal.p, O)) : norm(P.v), near = P.goal ? smooth(.55, .12, len(sub(P.goal.p, O))) : 0, k = smooth(0, .16, P.airT), dir = norm(add(mix(F, go, .35), mul(N, -.10 + .10 * near))); tp = mad(mad(sh, dir, lerp(.045, LIMB + SLIDE + .004, k)), S, a.s * -.002 * k); a.st = 'air'; a.p = null; td = norm(mix(dir, N, .20)); tn = norm(sub(N, mul(td, dot(N, td)))); tilt = lerp(.2, -.12, near); B = [lerp(.1, -.34, k), lerp(.35, .20, k), .22, lerp(.1, .24 + .1 * near, k)];
       } else {
         if (a.st == 'air') { const g = this.ground(rest(spots[0] * .9)); a.st = 'plant'; a.p = g.p; a.n = g.n; a.t = 0; a.d = F; a.soft = .10; }
