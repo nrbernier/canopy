@@ -1,6 +1,6 @@
 # Canopy
 
-A small, realistic forest seen through the eyes of a squirrel. Climb any trunk or branch from any side, leap from tree to tree, and go up to the highest twigs. There is no score and nothing to win.
+A small, realistic forest seen through the eyes of a squirrel. Climb any trunk or branch from any side, leap from tree to tree, and go up to the highest twigs. The forest stands on an island in a lake, so its edge is a shore and not a wall. There is no score and nothing to win.
 
 ## Run it
 
@@ -23,10 +23,13 @@ Then open http://localhost:8123. It needs a browser with WebGL 2. Detail is chos
 
 - **The forest is grown by code.** Each hero tree has its own hand-written recipe and a fixed seed, so it is the same forest every time (`trees.js`).
 - **One distance field for everything you can stand on.** Bark is sculpted from it and the squirrel climbs it, so what you see is what you grip (`field.js`, `woodmesh.js`, `player.js`).
+- **The island.** The shoreline is a curve with bays and points; the squirrel stops at the water, and if it falls in it swims back. 27 trees have a recipe of their own. Over a hundred more, mostly toward the shore, repeat them turned, scaled or leaning: they share bark and leaves in memory, and the distance field looks them up at their original, so they can be climbed too (`field.js`, `trees.js`).
+- **The lake.** Found per pixel by intersecting the view ray with the surface: the bed bent and tinted by depth, reflections traced on screen and completed from a panorama of the far bank taken while loading, ripples where the wind touches down or something falls in (`COMP_FS` in `glsl.js`).
 - **Light.** One sun with a high-resolution shadow map, bounced light baked into a voxel grid while loading, light passing through leaves, and shafts in the haze (`render.js`, `glsl.js`).
 - **Movement.** Bounds on open ground, surges on bark, a careful walk on twigs. Head motion can be turned down to zero in the settings.
 - **Paws.** Front legs with the bone lengths of a real red squirrel, growing out of a solid, furry chest. A hand sculpted as one smooth volume, digits that bend until they touch, and a coat drawn hair by hair (`paws.js`).
-- **Wildlife.** Seven bird species that perch, feed, sing from where they sit and fly off if rushed (`birds.js`); ants, beetles, butterflies, hoverflies and orb webs (`insects.js`).
+- **Birds.** Seven species, each with its own ways of spending a minute. They notice the squirrel, watch it, then leave before it can get a close look: legs push off, small species alternate wingbeats with closed-wing bounds, and they rear up to land. Wingspans, take-off speed, beat rate and the order of escape distances follow published measurements; the distances themselves are scaled down for a squirrel, which is a guess (`birds.js`).
+- **Insects.** Ants, beetles, butterflies, hoverflies and orb webs (`insects.js`).
 - **Sound.** Everything, birdsong included, is synthesised (`audio.js`).
 
 ## Files
@@ -36,13 +39,17 @@ index.html     title screen, HUD, settings
 js/            the game, plain ES modules
 lib/           three.js, trimmed to what is used
 tex/           packed bark, ground and leaf textures
-tools/         rebuild three.js or the textures, and the movement check
+tools/         rebuild three.js or the textures, and the checks
 ```
 
 - `npm install && npm run three` rebuilds `lib/three.module.min.js` from `tools/three-entry.js`.
-- `npm run check` plays a scripted walk with the server running and prints how smooth it was. It needs Python with Playwright, and Chrome.
-- `npm run check -- tools/check-paws.js` puts the squirrel's legs through 26,000 random poses: no gaps and no stretching, and it measures how much the feet slip. `tools/check-leaps.js` leaps 400 times at whatever the ring points at.
-- `?test` in the address loads `js/debug.js`, the hooks that check uses.
+- `npm run check` plays the game by script with the server running and prints what it measured. It needs Python with Playwright, and Chrome. Name a file to run just one: `npm run check -- tools/check-birds.js`.
+  - `check-movement.js`: a walk up the oak and the pine, round a trunk, and a few leaps.
+  - `check-paws.js`: the squirrel's legs in 26,000 random poses. No gaps, no stretching, and how much the feet slip.
+  - `check-leaps.js`: 400 leaps at whatever the ring points at, and 120 at nothing in particular.
+  - `check-shore.js`: walks and falls into the lake from every side, and climbs every repeated tree.
+  - `check-birds.js`: creeps, walks, runs and leaps at each bird, and records how near it ever got, how fast they flew and what they flew through.
+- `?test` in the address loads `js/debug.js`, the hooks the checks use.
 
 ## Credits
 

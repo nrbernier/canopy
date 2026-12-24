@@ -117,15 +117,15 @@ export class Renderer {
     const parts = new Map(); for (const id of new Set(F.copies.map(c => c.proto))) {
       const all = []; W.chunks.forEach((c, i) => { if (c.tree == id) all.push(i); }); const mk = (L) => { const g = inst(this.patch[3], L.length); g.attributes.aIdx.array.set(L); g.instanceCount = L.length; return g; }, cl = this.clumps.filter(c => c.tree == id);
       const leaves = (f) => { const by = new Map(); for (const c of cl) if (this.kinds[c.kind].card) { if (!by.has(c.kind)) by.set(c.kind, []); const m = Math.max(1, Math.round(c.n * f)); for (let j = 0; j < m; j++) by.get(c.kind).push(c.s + j); } return [...by].map(([kind, ids]) => { const g = inst(this.kinds[kind].geo[2], ids.length); g.attributes.aIdx.array.set(ids); g.instanceCount = ids.length; return g; }); };
-      parts.set(id, { all, cl, far: mk(all.filter(i => W.chunks[i].r > q.farWood)), farLeaf: leaves(q.farLeaf), cast: mk(all.filter(i => W.chunks[i].r > .011)), castLeaf: leaves(1) });
+      parts.set(id, { all, cl, far: mk(all.filter(i => W.chunks[i].r > q.farWood)), farLeaf: leaves(q.farLeaf), away: mk(all.filter(i => W.chunks[i].r > q.farWood * 1.9)), awayLeaf: leaves(q.farLeaf * .42), cast: mk(all.filter(i => W.chunks[i].r > .011)), castLeaf: leaves(1) });
     }
-    const who = { uWho: U(0) }, fw = this.mat(G.WOOD_VS, G.WOOD_FS, { u: { ...who, uRelief: U(0) } }), fl = this.mat(G.LEAF_VS, G.LEAF_FS, { d: { CARD: 1 }, side: 2, u: { ...who, uGrow: U(1 / Math.sqrt(q.farLeaf) * .92) } });
+    const who = { uWho: U(0) }, fw = this.mat(G.WOOD_VS, G.WOOD_FS, { u: { ...who, uRelief: U(0) } }), fl = this.mat(G.LEAF_VS, G.LEAF_FS, { d: { CARD: 1 }, side: 2, u: { ...who, uGrow: U(1 / Math.sqrt(q.farLeaf) * .92) } }), fa = this.mat(G.LEAF_VS, G.LEAF_FS, { d: { CARD: 1 }, side: 2, u: { ...who, uGrow: U(1 / Math.sqrt(q.farLeaf * .42) * .85) } });
     const fsw = this.mat(G.WOOD_VS, G.NONE_FS, { d: { SHADOW: 1 }, u: who }), cut = G.CUT_FS.replace('tLeafC', 'tImpC').replace('texture(tLeafC', 'texture(tImpC'), fsl = this.mat(G.LEAF_VS, cut, { d: { SHADOW: 1 }, side: 2, u: who });
     this.copies = F.copies.map((X, k) => {
       const g = parts.get(X.proto), set = (r, s, cam, geo, m) => { m.uniforms.uWho.value = k + 1; m.uniformsNeedUpdate = true; }, h = X.top - X.at[1], N = g.all.length, wc = new Float32Array(N * 5), lc = new Float32Array(g.cl.length * 4);
       g.all.forEach((i, n) => { const c = W.chunks[i], p = X.fwd(c.c); wc.set([p[0], p[1], p[2], c.R * X.s + .02, c.r * X.s], n * 5); }); g.cl.forEach((c, n) => { const p = X.fwd(c.c); lc.set([p[0], p[1], p[2], c.R * X.s], n * 4); });
-      const meshes = [add(this.scene, g.far, fw, set), ...g.farLeaf.map(l => add(this.scene, l, fl, set))]; add(this.shadowScene, g.cast, fsw, set); g.castLeaf.forEach(l => add(this.shadowScene, l, fsl, set));
-      return { X, id: (k + 1) * 131072, g, wc, lc, meshes, c: [X.mid[0], X.at[1] + h / 2, X.mid[1]], R: Math.hypot(h / 2, X.reach) + .8 };
+      const meshes = [add(this.scene, g.far, fw, set), ...g.farLeaf.map(l => add(this.scene, l, fl, set))], away = [add(this.scene, g.away, fw, set), ...g.awayLeaf.map(l => add(this.scene, l, fa, set))]; add(this.shadowScene, g.cast, fsw, set); g.castLeaf.forEach(l => add(this.shadowScene, l, fsl, set));
+      return { X, id: (k + 1) * 131072, g, wc, lc, meshes, away, c: [X.mid[0], X.at[1] + h / 2, X.mid[1]], R: Math.hypot(h / 2, X.reach) + .8 };
     });
     // the far bank: photographs of the same trees, tall ones behind, bushes at the water's edge
     for (let i = 0; i < 1500; i++) { const a = FR() * TAU, front = i < 380, e = front ? .4 + FR() * 3 : 2 + 90 * Math.pow(FR(), 1.7), r = farShore(a) + e, bush = front && FR() < .72, pi = bush ? 10 : mixK[FR.i(mixK.length)]; this.bills.push({ t: protos[pi], pi, x: Math.cos(a) * r, z: Math.sin(a) * r, r, y: WATER + .15 + Math.min(2.5, e * .07) - (bush ? 0 : FR.r(0, 1.5)), rot: 0, s: bush ? FR.r(.8, 1.5) : front ? FR.r(.55, .85) : FR.r(.8, 1.15) }); }
@@ -227,7 +227,7 @@ export class Renderer {
     for (const c of this.clumps) leaf(c.c[0], c.c[1], c.c[2], c.R, c, 0, 1, 1, null);
     // the outer belt: whole and thinned when far; close by, the original's own parts, thinned less and less as we come nearer
     for (const c of this.copies) {
-      const D = Math.hypot(cx - c.X.at[0], cz - c.X.at[2]), v = !out(c.c[0], c.c[1], c.c[2], c.R), far = D >= 15; for (const m of c.meshes) m.visible = v && far; if (far || !v) continue;
+      const D = Math.hypot(cx - c.X.at[0], cz - c.X.at[2]), v = !out(c.c[0], c.c[1], c.c[2], c.R), far = D >= 15, away = D > 15 + 15 * Math.min(1, c.X.s * 1.4); for (const m of c.meshes) m.visible = v && far && !away; for (const m of c.away) m.visible = v && away; if (far || !v) continue;
       const w = c.wc, l = c.lc, all = c.g.all, cl = c.g.cl, s = c.X.s, t = smooth(8, 15, D), share = lerp(1, this.q.farLeaf, t); for (let i = 0, o = 0; i < all.length; i++, o += 5) wood(w[o], w[o + 1], w[o + 2], w[o + 3], w[o + 4], c.id + all[i], s); for (let i = 0, o = 0; i < cl.length; i++, o += 4) leaf(l[o], l[o + 1], l[o + 2], l[o + 3], cl[i], c.id, s, share, c.X);
     }
     this.wood.forEach((m, i) => this.flush(m, cnt[i])); this.tufts.geometry.instanceCount = cnt[0]; this.tufts.visible = cnt[0] > 0;
@@ -241,7 +241,7 @@ export class Renderer {
   // cam: {p, f, up, fov(vertical, radians)}
   render(cam, dt, time) {
     const u = this.u, r = this.r, m = this.m, f = this.frame++; r.info.reset();
-    const asp = this.outW / this.outH, th = Math.tan(cam.fov / 2), P = new THREE.Matrix4().makePerspective(-th * asp * .016, th * asp * .016, th * .016, -th * .016, .016, 2600);
+    const asp = this.outW / this.outH, th = Math.tan(cam.fov / 2), P = new THREE.Matrix4().makePerspective(-th * asp * .013, th * asp * .013, th * .013, -th * .013, .013, 2600);
     const e = new THREE.Vector3(...cam.p), view = new THREE.Matrix4().lookAt(e, e.clone().add(new THREE.Vector3(...cam.f)), new THREE.Vector3(...cam.up)).setPosition(e).invert(), VP = new THREE.Matrix4().multiplyMatrices(P, view);
     const hal = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; }, ph = this.q.phases, jx = hal(f % ph + 1, 2) - .5, jy = hal(f % ph + 1, 3) - .5;
     const J = P.clone(); J.elements[8] -= jx * 2 / this.rw * 1; J.elements[9] -= jy * 2 / this.rh * 1; const JVP = new THREE.Matrix4().multiplyMatrices(J, view);

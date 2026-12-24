@@ -343,7 +343,7 @@ void main(){
 }`;
 export const COMP_FS = COMMON + LIGHT + SKYFN + CLOUDS + /* glsl */`
 in vec2 vUv; out vec4 o; uniform sampler2D tColor, tHalf, tDepth, tPano; uniform mat4 uIVP; uniform vec4 uRes; uniform vec2 uProj; uniform float uFog; uniform vec4 uRipple[6]; uniform vec2 uPanoV; uniform float uOpen;
-float viewZ(float z){ return .016*2600./(2600. - z*(2600. - .016)); }
+float viewZ(float z){ return .013*2600./(2600. - z*(2600. - .013)); }
 vec3 world(vec2 uv, float z){ vec4 a = uIVP*vec4(vec3(uv, z)*2. - 1., 1.); return a.xyz/a.w; }
 vec3 haze(vec3 col, vec3 A, vec3 D, float d, float hg, float sky){
   float mist = 1. - exp(-(min(d, 60.)*uFog*hg + max(d - 60., 0.)*.0011*(1. - sky))); vec3 q = (A + D*min(d*.5, 14.) - uGIo)*uGIs, amb = texture(tGI0, clamp(q, 0., 1.)).rgb*.55, far = skyCol(normalize(vec3(D.x, max(D.y, .03), D.z)), uSun)*vec3(.62,.7,.74);

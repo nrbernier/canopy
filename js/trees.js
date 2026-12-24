@@ -122,7 +122,7 @@ function belt(field, S) {
   const mix = [young, young, young, young, () => 'birch', () => 'beech2', () => 'spruce2', () => 'spruce2', () => 'pine', () => 'horn'];
   for (let i = 0, n = 0; i < 1600 && n < 38; i++) { const a = R() * TAU, r = lerp(22, shore(a) - 2.6, Math.sqrt(R())); const k = mix[n % mix.length](); if (put(k, a, shore(a) - r, 2.1, k == 'pine' || k == 'horn' ? R.r(.8, 1) : R.r(.85, 1.2), { tilt: k.startsWith('young') ? Math.abs(R.g()) * .1 : 0 })) n++; }
   // and an understory that closes the view: hazel, and spruces still in their first decades
-  for (let i = 0, n = 0; i < 2400 && n < 40; i++) { const a = R() * TAU, e = lerp(1.2, 14, Math.pow(R(), 1.35)), sp = n % 5 < 2; if (put(sp ? 'spruce2' : 'hazel', a, e, 1.05, sp ? R.r(.2, .42) : R.r(.7, 1.2))) n++; }
+  for (let i = 0, n = 0; i < 3000 && n < 48; i++) { const a = R() * TAU, e = lerp(1.2, 14, Math.pow(R(), 1.35)), sp = n % 5 < 2; if (put(sp ? 'spruce2' : 'hazel', a, e, 1.05, sp ? R.r(.2, .42) : R.r(.7, 1.2))) n++; }
   // a scattering of the same in the heart of the wood, clear of the place where the game begins
   for (let i = 0, n = 0; i < 900 && n < 15; i++) { const a = R() * TAU, r = R.r(6.5, 24), x = Math.cos(a) * r, z = Math.sin(a) * r, sp = n % 5 > 2; if (Math.hypot(x + 7, z - 13) < 4 || Math.hypot(x + 6.6, z - 8.6) < 4) continue; if (put(sp ? 'spruce2' : 'hazel', a, shore(a) - r, .9, sp ? R.r(.16, .3) : R.r(.45, .85))) n++; }
   return out;

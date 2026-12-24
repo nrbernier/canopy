@@ -91,7 +91,7 @@ export class Field {
     let b = near.branch, g = near.seg, t = near.t, r = near.r, q = near.q, w = null;
     for (const c of L) {
       if (y > c.top || Math.hypot(x - c.mid[0], z - c.mid[1]) > c.reach + .4) continue;
-      const o = c.back(x, y, z), e = this.own(o[0], o[1], o[2], c.proto, .0024 / c.s) * c.s;   // needles of small spruces carry no one
+      const o = c.back(x, y, z), e = this.own(o[0], o[1], o[2], c.proto, (c.s < .6 ? .0045 : .0024) / c.s) * c.s;   // needles of small spruces carry no one
       if (e < d) d = e;
       if (near.branch >= 0 && (b < 0 || near.q * c.s < q)) { b = near.branch; g = near.seg; t = near.t; r = near.r * c.s; q = near.q * c.s; w = c; }
     }
