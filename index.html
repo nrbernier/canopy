@@ -74,6 +74,7 @@ h1{font:400 clamp(58px,15vw,132px)/.95 Marcellus,'Times New Roman',serif;letter-
 #panel button[aria-pressed=true]{background:rgba(201,221,122,.18);color:var(--leaf)}
 #sens,#mot{width:150px;accent-color:var(--leaf);height:40px}
 #panel .wide{width:100%;min-height:46px;margin-top:10px;border-radius:10px;background:rgba(243,241,228,.1)}
+#version{margin-top:14px;padding-top:12px;border-top:1px solid rgba(243,241,228,.12)}#latest{min-height:44px;padding:0;font-size:15px;color:var(--dim);text-decoration:underline;text-underline-offset:3px}#latest:disabled{opacity:.5}
 #panel small{display:block;color:var(--dim);font-size:14px}
 </style>
 <div id="hud"><div id="aim"></div><div id="place" aria-live="polite"></div><div id="stick"><div id="nub"></div></div><button id="leap">Leap</button></div>
@@ -87,7 +88,9 @@ h1{font:400 clamp(58px,15vw,132px)/.95 Marcellus,'Times New Roman',serif;letter-
   <small>Changing detail regrows the forest.</small>
   <button class="wide" id="back">Return to the clearing</button>
   <button class="wide" id="close">Close</button>
+  <div id="version" hidden><small id="offline" role="status"></small><button id="latest">Get the latest version</button></div>
 </div>
 <script type="module" src="js/main.js"></script>
+<script type="module" src="js/offline.js"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 movement, paws, leaps, the shore and the outer trees, and the birds.
 Needs Playwright with Chrome (pip install playwright) and `npm start` running in another terminal.
 Run all of them, or name some: python3 tools/check.py tools/check-birds.js"""
-import asyncio, glob, json, os, sys, time
+import asyncio, glob, json, os, subprocess, sys, time
 from playwright.async_api import async_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,4 +28,5 @@ async def main():
             await page.close()
         await browser.close()
 
+subprocess.run([sys.executable, os.path.join(HERE, 'offline.py'), '--check'], check=True)
 asyncio.run(main())

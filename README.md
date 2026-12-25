@@ -32,6 +32,10 @@ Then open http://localhost:8123. It needs a browser with WebGL 2. Detail is chos
 - **Insects.** Ants, beetles, butterflies, hoverflies and orb webs (`insects.js`).
 - **Sound.** Everything, birdsong included, is synthesised (`audio.js`).
 
+## Offline
+
+After the first visit the whole game is stored on the device (`sw.js`, `js/offline.js`). A new version downloads in the background and starts the next time the game is opened; "Get the latest version" in the settings does it at once. After changing any file of the game, run `python3 tools/offline.py` before committing, or phones will keep the old version. `npm run check` stops if it was forgotten.
+
 ## Files
 
 ```
