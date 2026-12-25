@@ -63,7 +63,7 @@ async function boot() {
   let last = 0, playing = false, fade = 0, stopped = false; const dot = $('aim');
   const step = (dt, inp) => {
     time += dt; const u = R.u; u.uGust.value = clamp(.42 + .5 * noise3(time * .055, 3.3, 0) + .22 * noise3(time * .21, 8.1, 0), .12, 1);
-    if (inp.jump) P.leap(); P.update(dt, inp, wind); lens(P.view); paws.update(dt, P); birds.update(dt, P, time, wind); insects.update(dt, P, time); if (!birds.bound && S.birds.length) birds.bind(); u.uBodyOn.value = 1; u.uShake.value.set(P.p[0], P.p[1], P.p[2], P.x); leafy += (clamp((R.nearLeaves || 0) / 60, 0, 1) - leafy) * (1 - Math.exp(-dt * 4)); S.update(dt, P.view, u.uGust.value, leafy, P.speed); naming(dt); water();
+    if (inp.jump) P.leap(); P.update(dt, inp, wind); lens(P.view); paws.update(dt, P); birds.update(dt, P, time, wind); insects.update(dt, P, time); if (!birds.bound && S.birds.length) birds.bind(); u.uBodyOn.value = 1; u.uShake.value.set(P.p[0], P.p[1], P.p[2], P.x); u.uStand.value.set(P.n[0], P.n[1], P.n[2], P.air || P.swim ? 0 : 1); leafy += (clamp((R.nearLeaves || 0) / 60, 0, 1) - leafy) * (1 - Math.exp(-dt * 4)); S.update(dt, P.view, u.uGust.value, leafy, P.speed); naming(dt); water();
   };
   const frame = (t) => { if (stopped) return; requestAnimationFrame(frame); const ms = t - last; last = t; const dt = clamp(ms / 1000, .001, .05); if (document.hidden) return; adapt(ms);
     const inp = playing ? input.read(dt) : { x: 0, y: 0, yaw: Math.sin(time * .16) * .0005, pitch: 0 }; step(dt, inp); fade += ((playing ? 1 : .82) - fade) * (1 - Math.exp(-dt * 1.4)); R.m.fin.uniforms.uFade.value = fade; R.render(P.view, dt, time);

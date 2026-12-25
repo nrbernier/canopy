@@ -130,6 +130,17 @@ export class Field {
     if (g < d) this.near.branch = -1;
     return Math.min(d, g) - h * h * k * .25;
   }
+  // Nearest wood at least `r0` thick, the capsules alone. `out` receives the way out of it and its thickness.
+  thick(x, y, z, r0, out) {
+    const X = Math.floor((x - X0) / CELL), Y = Math.floor((y - Y0) / CELL), Z = Math.floor((z - X0) / CELL); let d = 1e9; if (!(X >= 0 && Z >= 0 && Y >= 0 && X < NX && Z < NX && Y < NY)) return d;
+    const c = (Y * NX + Z) * NX + X, S = this.S, L = this.list;
+    for (let i = this.start[c], e = this.start[c + 1]; i < e; i++) {
+      const o = L[i] * 8, r1 = S[o + 3], r2 = S[o + 7]; if (r1 < r0 && r2 < r0) continue; const ax = S[o], ay = S[o + 1], az = S[o + 2], dx = S[o + 4] - ax, dy = S[o + 5] - ay, dz = S[o + 6] - az, px = x - ax, py = y - ay, pz = z - az;
+      let t = (px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz + 1e-12); t = t < 0 ? 0 : t > 1 ? 1 : t; const r = r1 + (r2 - r1) * t; if (r < r0) continue;
+      const qx = px - dx * t, qy = py - dy * t, qz = pz - dz * t, l = Math.sqrt(qx * qx + qy * qy + qz * qz) || 1e-6; if (l - r < d) { d = l - r; out[0] = qx / l; out[1] = qy / l; out[2] = qz / l; out[3] = r; }
+    }
+    return d;
+  }
   flexNear() { const n = this.near; if (n.branch < 0) return 0; return this.F[n.seg * 2] + (this.F[n.seg * 2 + 1] - this.F[n.seg * 2]) * n.t; }
   grad(x, y, z, e, out) {
     // tetrahedral differences: four samples instead of six

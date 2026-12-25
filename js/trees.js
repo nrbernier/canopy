@@ -282,12 +282,24 @@ export function plant(field, opt = {}) {
     for (let i = 0; i < 9; i++) { const z = i * TAU / 9 + R() * .3, s = rot(norm(cross(l, UP)), l, z); F.branch(t, 1, spine(R, mad(pts[1], l, .1), add(s, mul(l, -.4)), R.r(.4, .9), .1, .016, .07, { gnarl: .7 }), { wob: .3, moss: .4 }); }
     for (const [q, z, L] of [[.34, 1.2, 1.5], [.5, 2.2, 1.1], [.62, .9, 1.9], [.74, 1.9, 1.5], [.86, 1.3, 1.1]]) { const e = at(pts, q), s = rot(norm(cross(l, UP)), l, -z), b = F.branch(t, 1, spine(R, e.p, add(s, mul(l, .45)), L, .05, .012, .08, { gnarl: .45, up: .12 }), { wob: .2, moss: .2 }); for (let j = 0; j < 3; j++) { const f = at(b.pts, R.r(.35, .9)); F.branch(t, 2, spine(R, f.p, add(mul(f.d, .6), sideways(f.d, R() * TAU)), R.r(.25, .8), .011, .004, .07, { gnarl: .6 }), { moss: .1 }); } }
   }
+  join(F);
   F.belt = plan; F.copies = []; if (opt.belt !== false) raise(F, field, plan);
   return F;
 }
 
+// The wind moves every point by how pliant it is there, so a branch must start exactly as pliant as the wood it grows from,
+// or the two part company in a gust. From there it only grows more supple.
+function join(F) {
+  const wood = new Map(); for (const b of F.branches) { if (!wood.has(b.tree)) wood.set(b.tree, []); wood.get(b.tree).push(b); }
+  const foot = (b, q, best) => { for (let i = 1; i < b.pts.length; i++) { const a = b.pts[i - 1], d = sub(b.pts[i], a), u = clamp(((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1] + (q[2] - a[2]) * d[2]) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] + 1e-12), 0, 1), l = Math.hypot(q[0] - a[0] - d[0] * u, q[1] - a[1] - d[1] * u, q[2] - a[2] - d[2] * u); if (l < best[0]) { best[0] = l; best[1] = b.flex0 + (b.flex1 - b.flex0) * (i - 1 + u) / (b.pts.length - 1); } } return best; };
+  for (const b of F.branches) {
+    if (!(b.flex0 || b.flex1)) continue; const best = [.5, -1]; if (b.parent >= 0) foot(F.branches[b.parent], b.pts[0], best); else for (const p of wood.get(b.tree)) if (p.level < b.level && p.id < b.id) foot(p, b.pts[0], best);
+    if (best[1] >= 0) { b.flex1 = Math.min(1, Math.max(b.flex1, best[1] + .04)); b.flex0 = best[1]; }
+  }
+}
+
 // Second pass, once the distance field exists: things that live on the bark and the floor.
-export function inhabit(F, field) {
+export function inhabit(F, field, opt = {}) {
   const T0 = T('ivy'), n = [0, 0, 0], R = rng(7);
   const project = (p, off = 0) => { for (let i = 0; i < 6; i++) { const d = field.sd(p[0], p[1], p[2]) - off; field.grad(p[0], p[1], p[2], .02, n); p = mad(p, n, -d * .9); } return p; };
   const find = (k) => F.trees.find(t => t.key == k), trunkOf = (t) => F.branches.find(b => b.tree == t.id && b.level == 0);
@@ -301,7 +313,7 @@ export function inhabit(F, field) {
         const reps = h < H * .25 ? 1 : 1.35; if (R() < reps * .82) { const q = mad(mad(p, side, R.g() * .13), up, R.g() * .05), m = project(q, .012); field.grad(m[0], m[1], m[2], .02, n); F.twig(c, T0, m, add(mul(up, .5), mul(side, R.g() * 1.2)), n, R.r(.2, .32), 0, R()); if (++k % 26 == 0) c = F.clump(t, T0); }
         p = project(mad(mad(p, up, .085), side, w * .085), .008);
       }
-      F.branch(t, 3, pts, { solid: false, mat: MATS.indexOf('linden'), moss: 0, tint: () => [.55, .42, .3] });
+      { const e = pts[pts.length - 1]; field.own(e[0], e[1], e[2], t.id); } F.branch(t, 3, pts, { flex1: field.flexNear(), solid: false, mat: MATS.indexOf('linden'), moss: 0, tint: () => [.55, .42, .3] });
     }
   }
   const fernOn = (tree, br, t0, t1, count, size, need = .55) => { // polypody ferns root in the moss on top of limbs
@@ -337,5 +349,35 @@ export function inhabit(F, field) {
   const near = (kind, x, z) => { const k = kind + Math.floor(x / 3) + ',' + Math.floor(z / 3); if (!cells.has(k)) cells.set(k, F.clump(floor, T(kind))); return cells.get(k); }, Q = rng(29);
   for (let i = 0; i < 5200; i++) { const a = Q() * TAU, e = Q.r(-3.4, .35), r = shore(a) - e, x = Math.cos(a) * r, z = Math.sin(a) * r, y = field.ground(x, z), bed = noise3(Math.cos(a) * 3.1 + 7, 1, Math.sin(a) * 3.1) + .3 * noise3(x * .6, 3, z * .6); if (bed < .1 || y < WATER - .85 || y > WATER + .1 || field.wood(x, WATER, z) < .12) continue; F.twig(near('reed', x, z), T('reed'), [x, y - .04, z], [Q.g() * .09, 1, Q.g() * .09], [Q.g(), .02, Q.g()], Q.r(1.25, 1.95) * (.8 + .4 * clamp(bed * 1.5, 0, 1)), .55, Q()); }
   for (let i = 0; i < 1500; i++) { const a = Q() * TAU, e = -Q.r(1.8, 8), r = shore(a) - e, x = Math.cos(a) * r, z = Math.sin(a) * r, y = field.ground(x, z), bed = noise3(Math.cos(a) * 2.3 - 5, 4, Math.sin(a) * 2.3); if (bed < .22 || y > WATER - .3 || y < WATER - 1.7 || field.wood(x, WATER, z) < .2) continue; F.twig(near('lily', x, z), T('lily'), [x, WATER + .004, z], [Q.g(), 0, Q.g()], [0, 1, 0], Q.r(.42, .72), 0, Q()); }
+  if (opt.belt !== false) dress(F, field);
   return F;
+}
+
+// Last touch on the leaves: each spray takes the sway of the very spot it grows from, and none may run into a limb.
+// One that would is turned away from the wood, then made smaller, and as a last resort left out.
+const PROBE = [[0, .45], [0, .75], [0, 1], [-.25, .35], [.25, .35], [-.42, .62], [.42, .62], [-.33, .88], [.33, .88], [0, .25], [-.18, .5], [.18, .5], [-.2, 1.02], [.2, 1.02], [-.5, .45], [.5, .45]];
+function dress(F, field) {
+  const o = [0, 0, 0, 0], floor = F.trees.findIndex(t => t.key == 'floor'), low = [T('ivy'), T('polypody')], q = [0, 0, 0, 0];
+  // how deep the worst part of a spray sits, and the way out
+  const worst = (w, Q, s, out) => {
+    let m = 0; for (const [a, b] of PROBE) {   // a point of the flat spray, turned by Q
+      const cx = -Q[2] * b + Q[3] * a, cy = Q[2] * a + Q[3] * b, cz = Q[0] * b - Q[1] * a, x = w[0] + s * (a + 2 * (Q[1] * cz - Q[2] * cy)), y = w[1] + s * (b + 2 * (Q[2] * cx - Q[0] * cz)), z = w[2] + s * 2 * (Q[0] * cy - Q[1] * cx);
+      const d = field.thick(x, y, z, .013, o), k = .03 + .07 * Math.min(1, o[3]) - d; if (d < 1 && k > m) { m = k; out[0] = o[0]; out[1] = o[1]; out[2] = o[2]; }
+    }
+    return m;
+  };
+  for (const c of F.clumps) {
+    if (c.tree == floor) continue; const keep = [];
+    for (const id of c.items) {
+      const w = F.twigs[id]; field.own(w[0], w[1], w[2], c.tree); w[8] = field.flexNear(); if (low.includes(c.kind)) { keep.push(id); continue; }
+      let Q = w.slice(4, 8), s = w[3]; const out = [0, 0, 0]; let m = worst(w, Q, s, out); if (m > 0) {
+        const axis = (Q, v) => { const c1 = [Q[1] * v[2] - Q[2] * v[1] + Q[3] * v[0], Q[2] * v[0] - Q[0] * v[2] + Q[3] * v[1], Q[0] * v[1] - Q[1] * v[0] + Q[3] * v[2]]; return add(v, mul(cross(Q, c1), 2)); };
+        let dir = axis(Q, [0, 1, 0]); const up = axis(Q, [0, 0, 1]);
+        for (let k = 0; k < 18 && m > 0; k++) { dir = norm(mad(dir, out, .3)); if (k > 4) s = Math.max(s * .9, w[3] * .5); let x = cross(dir, up); if (len(x) < .05) x = cross(dir, [1, 0, .3]); x = norm(x); Q = quatFromBasis(x, dir, cross(x, dir)); m = worst(w, Q, s, out); }
+        if (m > .004) continue; w[3] = s; for (let k = 0; k < 4; k++) w[4 + k] = Q[k];
+      }
+      keep.push(id);
+    }
+    c.items = keep;
+  }
 }

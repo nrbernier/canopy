@@ -5,7 +5,7 @@ precision highp float; precision highp int; precision highp sampler2D; precision
 uniform float uTime; uniform float uFrame; uniform vec3 uCam; uniform mat4 uVP; uniform vec3 uSun; uniform vec3 uSunCol;
 uniform sampler2D tShadow; uniform mat4 uShM; uniform vec4 uShP; // texel, metres across, metres deep, taps
 uniform sampler3D tGI0, tGI1, tNoise; uniform vec3 uGIo, uGIs; uniform sampler2D tGround; uniform vec4 uGround; // size, -, -, -
-uniform float uGust; uniform vec4 uShake; uniform float uBias; uniform vec3 uFill; uniform float uWater;
+uniform float uGust; uniform vec4 uShake, uStand; uniform float uBias; uniform vec3 uFill; uniform float uWater;
 vec3 rotq(vec4 q, vec3 v){ return v + 2.*cross(q.xyz, cross(q.xyz, v) + q.w*v); }
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(.06711056,.00583715)))); }
 vec4 groundAt(vec2 xz){ return texture(tGround, xz/uGround.x + .5); }   // height, normal.x, normal.z, moisture
@@ -202,7 +202,7 @@ void main(){
   vec3 w = placeN(rotq(q, p))*sc; base += wind(base, c.x); vec3 P = base + w;
   vN = placeN(rotq(q, n));
 #ifndef SHADOW
-  vec3 e = P - uCam; float dc = length(e); P += e/(dc + 1e-4)*max(0., .2 - dc)*.8;   // leaves part around the squirrel
+  vec3 e = P - uCam; float dc = length(e); e -= uStand.xyz*min(0., dot(e, uStand.xyz))*uStand.w; P += e/(dc + 1e-4)*max(0., .2 - dc)*.8*smoothstep(.0, .12, length(w));   // leaves part around the squirrel: sideways, never into the bark, and still attached
 #endif
 #ifdef CARD
   vX = placeN(rotq(q, vec3(1,0,0))); vY = placeN(rotq(q, vec3(0,1,0))); vZ = placeN(rotq(q, vec3(0,0,1)));

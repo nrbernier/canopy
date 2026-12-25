@@ -146,6 +146,7 @@ export class Birds {
   near(M, c, r0, r1, dir, wide) { const r = this.rnd, a = dir ? Math.atan2(dir[2], dir[0]) + (r() - .5) * wide : r() * TAU, l = r.r(r0, r1), L = M.get(Math.floor((c[0] + Math.cos(a) * l) / CELL) + ',' + Math.floor((c[2] + Math.sin(a) * l) / CELL)); return L ? L[r.i(L.length)] : null; }
   onGround(x, z) { const f = this.f; if (f.inland(x, z) < 1) return null; const y = f.ground(x, z); if (y < WATER + .12 || f.wood(x, y + .08, z) < .1) return null; const n = [0, 0, 0]; f.grad(x, y, z, .05, n); const a = this.rnd() * TAU; return { p: [x, y + .012, z], n, d: [Math.cos(a), 0, Math.sin(a)], r: 9, ground: true }; }
   onTrunk(L) { if (!L) return null; const [c, d, R] = L, a = this.rnd() * TAU, o = norm(cross(d, [Math.cos(a), .1, Math.sin(a)])), q = this.f.ray(mad(c, o, R + .35), mul(o, -1), .7); if (q < 0) return null; const p = mad(c, o, R + .35 - q), n = [0, 0, 0]; this.f.grad(...p, .02, n); return { p, n, d, r: R, axis: c, cling: true }; }
+  pliant(p) { this.f.wood(...p); return this.f.flexNear(); }   // how much the wind moves this perch
   onBranch(L) { if (!L) return null; const [c, d, R] = L, u = upright(d); return { p: mad(c, u, R), n: u, d, r: R }; }
 
   // How many leafy twigs and ferns stand between two points; wood in the way counts for many.
@@ -282,7 +283,7 @@ export class Birds {
   pose(b, dt, sway, alert) {
     const s = b.at, K = b.K, T = this.time, a = b.act, u = a ? 1 - b.actT / b.act0 : 0; let base = b.p, lift = 0;
     if (b.hop < 1) { b.hop = Math.min(1, b.hop + dt / (b.hopT || .11)); base = b.p = mix(b.a0, b.a1, b.hop); lift = Math.sin(b.hop * Math.PI) * (s.cling ? .006 : (b.hopT || .11) < .1 ? .006 : b.k == 5 && s.ground ? .003 : .018); }
-    const w = s.ground || s.cling ? NONE : sway(b.p, s.r < .012 ? .8 : .35); b.dip = Math.max(0, (b.dip || 0) - dt * 5); b.shuffle = Math.max(0, (b.shuffle || 0) - dt); b.bob = Math.max(0, (b.bob || 0) - dt * 4.5); b.nod = Math.max(0, (b.nod || 0) - dt * 9); b.tailK = Math.max(0, b.tailK - dt * (b.k == 2 ? .9 : 3.6));
+    const w = s.ground || s.cling ? NONE : sway(b.p, s.flex ??= this.pliant(s.p)); b.dip = Math.max(0, (b.dip || 0) - dt * 5); b.shuffle = Math.max(0, (b.shuffle || 0) - dt); b.bob = Math.max(0, (b.bob || 0) - dt * 4.5); b.nod = Math.max(0, (b.nod || 0) - dt * 9); b.tailK = Math.max(0, b.tailK - dt * (b.k == 2 ? .9 : 3.6));
     // what the activity does to the body: pitch down, head yaw, pitch and tilt, feathers
     let down = 0, hy = b.hyT, hp = b.hpT, hr = b.hrT, fl = 0, roll = 0, quick = 38;
     if (a == 'peck') { const k = b.k == 4 ? Math.max(0, Math.sin(b.actT * 47)) * (Math.sin(b.actT * 5) > -.3 ? 1 : 0) : s.cling || b.hang ? Math.max(0, Math.sin(b.actT * 24)) : Math.sin(Math.min(1, u * 1.15) * Math.PI); down = s.ground ? k : 0; hy = 0; hp = s.cling ? .45 * k - .1 : b.hang ? .7 * k - .2 : .35 * k; hr = 0; quick = 70; }
@@ -311,7 +312,7 @@ export class Birds {
   // Legs bend, the body leans into the way out.
   crouched(b, dt, sway) {
     const s = b.at, k = clamp(b.t / b.T, 0, 1), out = norm(sub(b.way.C[1], b.way.C[0])), N = b.N; b.crouch = Math.sin(k * 1.9); const h = s.cling ? out : norm([out[0], out[1] * .8, out[2]]), Z = norm(mix(b.Z, h, ease(dt, 26))), X = norm(cross(s.cling ? s.n : UP, Z)), Y = cross(Z, X), kk = ease(dt, 40);
-    b.hy += (0 - b.hy) * kk; b.hp += (.35 - b.hp) * kk; b.hr *= 1 - kk; b.open += (k > .55 ? 1 : 0) * dt * 16; b.open = Math.min(1, b.open); b.lift += (1.0 - b.lift) * ease(dt, 30); b.leg = 1 - .4 * b.crouch; b.fluff *= 1 - kk; const w = s.ground || s.cling ? NONE : sway(b.p, s.r < .012 ? .8 : .35);
+    b.hy += (0 - b.hy) * kk; b.hp += (.35 - b.hp) * kk; b.hr *= 1 - kk; b.open += (k > .55 ? 1 : 0) * dt * 16; b.open = Math.min(1, b.open); b.lift += (1.0 - b.lift) * ease(dt, 30); b.leg = 1 - .4 * b.crouch; b.fluff *= 1 - kk; const w = s.ground || s.cling ? NONE : sway(b.p, s.flex ??= this.pliant(s.p));
     b.c = add(add(b.p, w), mul(N, this.stand(b, s) * b.scale * (1 - .28 * b.crouch))); this.write(b, X, Y, Z, dt, 40); if (b.t >= b.T) { b.way.C[0] = b.c; this.launch(b); }
   }
   flying(b, P, dt) {
