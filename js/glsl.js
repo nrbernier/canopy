@@ -180,7 +180,8 @@ void main(){
   // soil and litter creep up where wood meets ground
   float gm = smoothstep(.13, .0, g + (h - .5)*.09 + (texture(tNoise, vP*3.).r - .5)*.12); if (gm > 0.){ vec3 lt = lin(texture(tMatC, vec3(vP.xz*.55, 10.)).rgb)*1.1; al = mix(al, lt, gm*.85); rough = mix(rough, .95, gm); }
   ao *= mix(.55, 1., smoothstep(-.05, .35, g));
-  Surf s; s.P = vP; s.V = V; s.N = normalize(normalize(vT)*nt.x + normalize(vB)*nt.y + N0*nt.z); s.albedo = al; s.trans = vec3(0.); s.rough = rough; s.ao = ao; s.spec = 1. - ms*.8;
+  nt.xy *= mix(.42, 1., smoothstep(0., .5, abs(dot(N0, uSun))));   // raking light: ridges shade each other, so the pattern softens instead of breaking up into black and white
+  Surf s; s.P = vP; s.V = V; s.N = normalize(normalize(vT)*nt.x + normalize(vB)*nt.y + N0*nt.z); s.albedo = al; s.trans = vec3(0.); s.rough = rough; s.ao = ao; s.spec = mix(.75, .22, smoothstep(.6, .85, m.z))*(1. - ms*.7);   // dry bark hardly shines
   if (!gl_FrontFacing){ o = vec4(al*giAt(vP + N0*.85, N0)*.55, 1.); return; }
   o = shade(s, rnd1());
 }`;
@@ -229,7 +230,7 @@ void main(){
   else if (code > 4.5){ al = mix(vec3(.62,.56,.24), vec3(.80,.80,.78), smoothstep(.04, .3, vUV.y)); N = normalize(vN); }
   else if (code > 3.5){ float a = vUV.x*6.2832, vein = smoothstep(.93, 1., cos(a*11.))*(1. - vUV.y*.8); al = mix(vec3(.040,.082,.020), vec3(.075,.118,.030), texture(tNoise, vP*3.1).r + vein*.5); al = mix(al, vec3(.12,.055,.030), smoothstep(.86, 1., vUV.y)*.6 + .5*smoothstep(.72, .8, texture(tNoise, vP*7.).g)); N = normalize(vN); }
   else if (vUV.z < -2.5){ al = mix(vec3(.036,.060,.010), vec3(.15,.20,.04), vUV.y); N = normalize(vN); }
-  else if (vUV.z < 0.){ stem = 1.; al = vUV.z < -1.5 ? vec3(.034,.062,.020)*(.7 + .6*vI.w) : vI.z > 11.5 && vI.z < 12.5 ? mix(vec3(.105,.135,.045), vec3(.20,.17,.075), vI.w) : vec3(.085,.062,.034); N = normalize(vN); if (vUV.z < -1.5) stem = 0.; }
+  else if (vUV.z < 0.){ stem = 1.; al = vUV.z < -1.5 ? vec3(.034,.062,.020)*(.7 + .6*vI.w) : vI.z > 11.5 && vI.z < 12.5 ? mix(vec3(.105,.135,.045), vec3(.20,.17,.075), vI.w) : vI.z > 15.5 && vI.z < 16.5 ? mix(vec3(.17,.20,.07), vec3(.22,.12,.07), vI.w) : vec3(.085,.062,.034); N = normalize(vN); if (vUV.z < -1.5) stem = 0.; }
   else {
     vec4 c = texture(tLeafC, vUV); vec2 px = fwidth(vUV.xy)*1024.; float mip = max(0., .5*log2(max(dot(px,px), 1.)));
     if (c.a*(1. + mip*.22) < mix(.5, r*.6 + .2, smoothstep(1., 4., mip))) discard;
@@ -400,14 +401,17 @@ vec4 hist(vec2 uv){ // sharp bicubic history
   vec4 r = texture(tHist, vec2(t12.x, t0.y))*w12.x*w0.y + texture(tHist, vec2(t0.x, t12.y))*w0.x*w12.y + texture(tHist, t12)*w12.x*w12.y + texture(tHist, vec2(t3.x, t12.y))*w3.x*w12.y + texture(tHist, vec2(t12.x, t3.y))*w12.x*w3.y;
   return r/(w12.x*w0.y + w0.x*w12.y + w12.x*w12.y + w3.x*w12.y + w12.x*w3.y); }
 void main(){
-  vec2 rp = vUv*uRes.xy + uJit, c = floor(rp) ; ivec2 ic = ivec2(c); vec3 m1 = vec3(0.), m2 = vec3(0.), sum = vec3(0.), lo = vec3(9.), hi = vec3(-9.); float ws = 0., zn = 1., best = 0., mv0 = 0.; ivec2 mx = ivec2(uRes.xy) - 1;
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ ivec2 q = clamp(ic + ivec2(x,y), ivec2(0), mx); vec4 s4 = texelFetch(tCur, q, 0); vec3 s = toY(s4.rgb); mv0 = max(mv0, 1. - s4.a); vec2 d = (vec2(ic + ivec2(x,y)) + .5 - rp); float w = exp(-dot(d,d)*2.3); sum += s*w; ws += w; best = max(best, w); m1 += s; m2 += s*s; lo = min(lo, s); hi = max(hi, s); zn = min(zn, texelFetch(tDepth, q, 0).r); }
-  vec3 cur = sum/ws; m1 /= 9.; vec3 sg = sqrt(max(m2/9. - m1*m1, 0.));
+  vec2 rp = vUv*uRes.xy + uJit, c = floor(rp) ; ivec2 ic = ivec2(c); vec3 m1 = vec3(0.), m2 = vec3(0.), sum = vec3(0.), lo = vec3(9.), hi = vec3(-9.); vec2 fq = fract(rp), wa = .5*(1. - fq)*(1. - fq), wc = .5*fq*fq, wb = 1. - wa - wc; vec3 S[9], gx = vec3(0.), gy = vec3(0.);   // weights that fade smoothly from one sample to the next, so the limits below never jump at a pixel's border
+  float ws = 0., zn = 1., best = 0., mv0 = 0.; ivec2 mx = ivec2(uRes.xy) - 1;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ ivec2 q = clamp(ic + ivec2(x,y), ivec2(0), mx); vec4 s4 = texelFetch(tCur, q, 0); vec3 s = toY(s4.rgb); mv0 = max(mv0, 1. - s4.a); vec2 d = (vec2(ic + ivec2(x,y)) + .5 - rp); float w = exp(-dot(d,d)*2.3); sum += s*w; ws += w; best = max(best, w); float bw = (x < 0 ? wa.x : x > 0 ? wc.x : wb.x)*(y < 0 ? wa.y : y > 0 ? wc.y : wb.y); m1 += s*bw; m2 += s*s*bw; lo = min(lo, s); hi = max(hi, s); S[(y + 1)*3 + x + 1] = s; gx += s*float(x); gy += s*float(y); zn = min(zn, texelFetch(tDepth, q, 0).r); }
+  // the same samples gathered along the edge that runs through them: for places without a past, where single samples would show as steps
+  vec3 cur = sum/ws; vec2 g = vec2(gx.x, gy.x); float gl = length(g), k = clamp(gl/(2.*(hi.x - lo.x) + .02), 0., 1.); g = gl > 1e-4 ? g/gl : vec2(1., 0.); vec3 sf = vec3(0.); float sw = 0.;
+  for (int i = 0; i < 9; i++){ vec2 d = c + vec2(i % 3 - 1, i/3 - 1) + .5 - rp; float u = dot(d, g), v = d.x*g.y - d.y*g.x, w = max(0., 1. - u*u*mix(.42, .62, k) - v*v*mix(.42, .17, k)); w *= w; sf += S[i]*w; sw += w; } sf /= sw + 1e-5; vec3 sg = sqrt(max(m2 - m1*m1, 0.));
   vec4 a = uIVP*vec4(vec3(vUv, zn)*2. - 1., 1.); a.xyz /= a.w; if (a.y < uWater && uCam.y > uWater) a.xyz = uCam + (a.xyz - uCam)*(uCam.y - uWater)/(uCam.y - a.y);   // the lake moves as its surface, not as its bed
   vec4 pr = uPVP*vec4(a.xyz, 1.); vec2 pu = pr.xy/pr.w*.5 + .5; float mv = length((pu - vUv)*uOut.xy);
-  if (uReset > .5 || pu.x < 0. || pu.y < 0. || pu.x > 1. || pu.y > 1.){ o = vec4(toC(cur), 1.); return; }
-  vec3 h = toY(max(hist(pu).rgb, 0.)); vec3 e = sg*mix(1.6, 1., clamp(mv*.12, 0., 1.)) + .002, mn = max(m1 - e, lo - .01), mxx = min(m1 + e, hi + .01); vec3 hc = clamp(h, min(mn, mxx), max(mn, mxx));
-  float al = mix(.055, .13, clamp(mv*.15, 0., 1.))*mix(.35, 1.5, clamp(best, 0., 1.)); al = clamp(al + .25*smoothstep(.0, .5, length(h - hc)), .02, .9); al = max(al, mv0*.38);
+  if (uReset > .5 || pu.x < 0. || pu.y < 0. || pu.x > 1. || pu.y > 1.){ o = vec4(toC(sf), 1.); return; }
+  vec3 h = toY(max(hist(pu).rgb, 0.)); vec3 e = sg*mix(1.9, 1.15, clamp(mv*.12, 0., 1.)) + .002, mn = m1 - e, mxx = m1 + e; vec3 hc = clamp(h, mn, mxx);
+  float lost = length(h - hc); cur = mix(cur, sf, smoothstep(.02, .16, max(lost, mv0*.2))); float al = mix(.055, .13, clamp(mv*.15, 0., 1.))*mix(.35, 1.5, clamp(best, 0., 1.)); al = clamp(al + .25*smoothstep(.0, .5, lost) + .5*smoothstep(.05, .26, lost), .02, .92); al = max(al, mv0*.38);
   o = vec4(max(toC(mix(hc, cur, al)), 0.), 1.);
 }`;
 export const DOWN_FS = /* glsl */`precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D t; uniform vec2 uPx; uniform float uFirst; void main(){ vec3 c = vec3(0.); float w = 0.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ vec3 s = texture(t, vUv + vec2(x,y)*uPx).rgb; float k = (x == 0 ? 2. : 1.)*(y == 0 ? 2. : 1.); if (uFirst > .5) k /= 1. + max(s.r, max(s.g, s.b))*.25; c += s*k; w += k; } o = vec4(c/w, 1.); }`;

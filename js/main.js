@@ -47,7 +47,7 @@ async function boot() {
   P.lift = (b, r) => b >= 0 ? paws.bark(b, r) : paws.lump(P.p);   // the eye rides on what is seen: ridges of old bark, lumps of the forest floor
 
   // place names, as on the little labels in a botanical garden
-  let label = '', labelT = 0; const heroes = F.trees.filter(t => t.key != 'floor' && t.key != 'sticks');
+  let label = '', labelT = 0; const heroes = F.trees.filter(t => t.key != 'floor' && t.key != 'sticks' && t.key != 'perch');
   const naming = (dt) => { labelT -= dt; if (labelT > 0) return; labelT = .5; const b = P.branch >= 0 && !P.air ? F.branches[P.branch] : null, t = b && (P.copy ? F.trees[P.copy.tree] : F.trees[b.tree]), n = t && heroes.includes(t) ? t.name : ''; if (n && n != label) { label = n; $('place').textContent = n; $('place').classList.remove('on'); void $('place').offsetWidth; $('place').classList.add('on'); } };
 
   // The lake: waves lap where the shore is nearest, and now and then a fish rises.
@@ -61,9 +61,12 @@ async function boot() {
   const detail = () => { const k = 1 - ease * .5; L.near = base.near * k; L.leaf0 = base.leaf0 * k; L.leaf1 = base.leaf1 * k; L.thinLeaf = base.thinLeaf * k; L.thin = base.thin * (1 + ease * .8); R.m.half.uniforms.uSteps.value = Math.round(q.shafts * (1 - ease * .4)); R.m.half.uniforms.uAO.value = Math.round(q.ao * (1 - ease * .4)); };
 
   let last = 0, playing = false, fade = 0, stopped = false; const dot = $('aim');
+  // Sit still with a bird ahead and the eyes settle on it: the view narrows by a third, slowly, and lets go at the first step.
+  let still = 0, focus = 0; const gaze = (dt, inp, v) => { still = P.speed < .12 && !P.air && !P.swim && !inp.x && !inp.y && Math.abs(inp.yaw) + Math.abs(inp.pitch) < .02 ? still + dt : 0; const on = still > .9 && P.motion > 0 && birds.watched(v); focus += ((on ? 1 : 0) - focus) * (1 - Math.exp(-dt * (on ? .9 : still > 0 ? .7 : 2.6))); if (focus > .001) v.fov = 2 * Math.atan(Math.tan(v.fov / 2) / (1 + .55 * focus)); };
   const step = (dt, inp) => {
+    inp.yaw /= 1 + .55 * focus; inp.pitch /= 1 + .55 * focus;
     time += dt; const u = R.u; u.uGust.value = clamp(.42 + .5 * noise3(time * .055, 3.3, 0) + .22 * noise3(time * .21, 8.1, 0), .12, 1);
-    if (inp.jump) P.leap(); P.update(dt, inp, wind); lens(P.view); paws.update(dt, P); birds.update(dt, P, time, wind); insects.update(dt, P, time); if (!birds.bound && S.birds.length) birds.bind(); u.uBodyOn.value = 1; u.uShake.value.set(P.p[0], P.p[1], P.p[2], P.x); u.uStand.value.set(P.n[0], P.n[1], P.n[2], P.air || P.swim ? 0 : 1); leafy += (clamp((R.nearLeaves || 0) / 60, 0, 1) - leafy) * (1 - Math.exp(-dt * 4)); S.update(dt, P.view, u.uGust.value, leafy, P.speed); naming(dt); water();
+    if (inp.jump) P.leap(); P.update(dt, inp, wind); lens(P.view); gaze(dt, inp, P.view); paws.update(dt, P); birds.update(dt, P, time, wind); insects.update(dt, P, time); if (!birds.bound && S.birds.length) birds.bind(); u.uBodyOn.value = 1; u.uShake.value.set(P.p[0], P.p[1], P.p[2], P.x); u.uStand.value.set(P.n[0], P.n[1], P.n[2], P.air || P.swim ? 0 : 1); leafy += (clamp((R.nearLeaves || 0) / 60, 0, 1) - leafy) * (1 - Math.exp(-dt * 4)); S.update(dt, P.view, u.uGust.value, leafy, P.speed); naming(dt); water();
   };
   const frame = (t) => { if (stopped) return; requestAnimationFrame(frame); const ms = t - last; last = t; const dt = clamp(ms / 1000, .001, .05); if (document.hidden) return; adapt(ms);
     const inp = playing ? input.read(dt) : { x: 0, y: 0, yaw: Math.sin(time * .16) * .0005, pitch: 0 }; step(dt, inp); fade += ((playing ? 1 : .82) - fade) * (1 - Math.exp(-dt * 1.4)); R.m.fin.uniforms.uFade.value = fade; R.render(P.view, dt, time);
@@ -71,7 +74,7 @@ async function boot() {
 
   // tall phone screens need a wider lens
   const lens = (v) => { const a = R.outW / R.outH; if (a < 1.1) v.fov = clamp(2 * Math.atan(Math.tan(v.fov * .5) * .72 / a), v.fov, 1.66); };
-  const g = window.game = { lens, paws, birds, insects, R, field, F, W, P, S, input, wind, step, home, get time() { return time; } };
+  const g = window.game = { lens, paws, birds, insects, R, field, F, W, P, S, input, wind, step, home, get time() { return time; }, get focus() { return focus; } };
   if (test) (await import('./debug.js')).install(g, canvas);
   // compile every shader before the curtain rises
   lens(P.view); R.render(P.view, .016, 0); await breathe(); for (let i = 1; i < 4; i++) { R.render(P.view, .5, i * .016); await breathe(); }

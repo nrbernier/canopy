@@ -138,47 +138,67 @@ export class Birds {
     const take = (b, X) => {
       const P = b.pts, s = X ? X.s : 1, go = (p) => X ? X.fwd(p) : p, step = X ? 4 : 2;
       if (b.level == 0) for (let i = 6; i < P.length - 4; i += 5) { if (P[i][3] * s > .07) { const p = go(P[i]); put(trunks, p, [p, norm(sub(go(P[i + 1]), p)), P[i][3] * s]); } }
-      if (b.level == 1 || b.level == 2) for (let i = 1; i < P.length - 1; i += step) { const r = P[i][3] * s; if (r < .004 || r > .036) continue; const p = go(P[i]), d = norm(sub(go(P[i + 1]), go(P[i - 1]))); if (Math.abs(d[1]) < .5) put(seats, p, [p, d, r]); }
+      if (b.level == 1 || b.level == 2) for (let i = 1; i < P.length - 1; i += step) { const r = P[i][3] * s; if (r < .004 || r > .036) continue; const p = go(P[i]), d = norm(sub(go(P[i + 1]), go(P[i - 1]))); if (Math.abs(d[1]) < .5) put(seats, p, [p, d, r, b.level == 1 && F.trees[b.tree].key == 'perch']); }
     };
     const by = new Map(); for (const b of F.branches) { const t = F.trees[b.tree]; if (!b.solid || !t || t.key == 'sticks') continue; take(b, null); if (!by.has(b.tree)) by.set(b.tree, []); by.get(b.tree).push(b); }
+    // the backs of the fallen trunks, where a robin or a blackbird likes to stand and look about
+    for (const b of F.branches) if (b.level == 0 && ['log', 'pier'].includes(F.trees[b.tree].key)) for (let i = 2; i < b.pts.length - 2; i++) { const q = b.pts[i], y = q[1] + .8, h = this.f.ray([q[0], y, q[2]], [0, -1, 0], 1.2); if (h > 0 && y - h > WATER + .28) put(seats, q, [q, norm(sub(b.pts[i + 1], b.pts[i - 1])), y - h - q[1]]); }
     for (const c of F.copies) if (c.s > .5) for (const b of by.get(c.proto)) take(b, c);
   }
   near(M, c, r0, r1, dir, wide) { const r = this.rnd, a = dir ? Math.atan2(dir[2], dir[0]) + (r() - .5) * wide : r() * TAU, l = r.r(r0, r1), L = M.get(Math.floor((c[0] + Math.cos(a) * l) / CELL) + ',' + Math.floor((c[2] + Math.sin(a) * l) / CELL)); return L ? L[r.i(L.length)] : null; }
   onGround(x, z) { const f = this.f; if (f.inland(x, z) < 1) return null; const y = f.ground(x, z); if (y < WATER + .12 || f.wood(x, y + .08, z) < .1) return null; const n = [0, 0, 0]; f.grad(x, y, z, .05, n); const a = this.rnd() * TAU; return { p: [x, y + .012, z], n, d: [Math.cos(a), 0, Math.sin(a)], r: 9, ground: true }; }
-  onTrunk(L) { if (!L) return null; const [c, d, R] = L, a = this.rnd() * TAU, o = norm(cross(d, [Math.cos(a), .1, Math.sin(a)])), q = this.f.ray(mad(c, o, R + .35), mul(o, -1), .7); if (q < 0) return null; const p = mad(c, o, R + .35 - q), n = [0, 0, 0]; this.f.grad(...p, .02, n); return { p, n, d, r: R, axis: c, cling: true }; }
+  onTrunk(L) { if (!L) return null; const [c, d, R] = L, a = this.rnd() * TAU, o = norm(cross(d, [Math.cos(a), .1, Math.sin(a)])), q = this.f.ray(mad(c, o, R + .35), mul(o, -1), .7); if (q < 0) return null; const p = mad(c, o, R + .35 - q), n = [0, 0, 0]; if (p[1] < Math.max(this.f.ground(p[0], p[2]), WATER) + .25) return null; this.f.grad(...p, .02, n); return { p, n, d, r: R, axis: c, cling: true }; }
   pliant(p) { this.f.wood(...p); return this.f.flexNear(); }   // how much the wind moves this perch
   onBranch(L) { if (!L) return null; const [c, d, R] = L, u = upright(d); return { p: mad(c, u, R), n: u, d, r: R }; }
 
-  // How many leafy twigs and ferns stand between two points; wood in the way counts for many.
+  // How many leafy twigs and ferns stand between two points; wood in the way counts for many, and so does skimming the
+  // forest floor, where clover, sedge and curled leaves stand higher than a bird.
   veil(a, b) {
-    const D = sub(b, a), l = len(D), d = mul(D, 1 / l), T = this.R.tw, k = this.R.clumps; if (this.f.ray(a, d, l - .3, .15) >= 0) return 99; let n = 0;
+    const D = sub(b, a), l = len(D), d = mul(D, 1 / l), T = this.R.tw, k = this.R.clumps; if (this.f.ray(a, d, l - .3, .15) >= 0) return 99; let n = 0; for (let k = 4; k < 20; k++) { const p = mad(a, D, k / 20); if (p[1] - this.f.ground(p[0], p[2]) < .10) n += .5; }
     for (const c of k) { const x = c.c[0] - a[0], y = c.c[1] - a[1], z = c.c[2] - a[2], t = clamp(x * d[0] + y * d[1] + z * d[2], 0, l); if (Math.hypot(x - d[0] * t, y - d[1] * t, z - d[2] * t) > c.R) continue; for (let i = c.s; i < c.s + c.n; i++) { const o = i * 12, r = T[o + 3] * .42, X = T[o] - a[0], Y = T[o + 1] - a[1], Z = T[o + 2] - a[2], u = X * d[0] + Y * d[1] + Z * d[2]; if (u > -r && u < l && Math.hypot(X - d[0] * u, Y - d[1] * u, Z - d[2] * u) < r) n++; } }
     return n;
   }
   // The first robin sits where it will be seen: a few steps ahead, in the open, in the sun if there is any.
   debut(P) {
-    const r = this.rnd, e = P.eye, h = flat(P.fwd), L = []; for (const M of this.seats.values()) for (const q of M) if (len(sub(q[0], e)) < 4.4) L.push(this.onBranch(q)); for (let i = 0; i < 160; i++) { const a = Math.atan2(h[2], h[0]) + r.g() * .3, l = r.r(2.4, 3.5), s = this.onGround(e[0] + Math.cos(a) * l, e[2] + Math.sin(a) * l); if (s) { s.d = norm([-h[2], 0, h[0]]); L.push(s); } }
-    let best = null, bs = -1e9; for (const s of L) { const D = sub(s.p, e), d = len(D), front = dot(flat(D), h); if (d < 2.4 || d > 4 || front < .9 || D[1] > 1.4) continue; const top = add(s.p, [0, .05, 0]), q = front * 6 - d * .5 + (s.ground ? 0 : 3) - this.veil(e, top) * 3; if (q < bs) continue; const lit = q - Math.min(4, this.veil(top, mad(top, SUN, 26))) * 2; if (lit > bs) { bs = lit; best = s; } }
+    const r = this.rnd, e = P.eye, h = flat(P.fwd), L = []; for (const M of this.seats.values()) for (const q of M) if (len(sub(q[0], e)) < 4.4) { const s = this.onBranch(q); s.best = q[3]; L.push(s); } for (let i = 0; i < 160; i++) { const a = Math.atan2(h[2], h[0]) + r.g() * .3, l = r.r(2.4, 3.5), s = this.onGround(e[0] + Math.cos(a) * l, e[2] + Math.sin(a) * l); if (s) { s.d = norm([-h[2], 0, h[0]]); L.push(s); } }
+    let best = null, bs = -1e9; for (const s of L) { const D = sub(s.p, e), d = len(D), front = dot(flat(D), h); if (d < 2.4 || d > 4 || front < .9 || D[1] > 1.4) continue; const top = add(s.p, [0, .05, 0]), q = front * 6 - d * .5 + (s.ground ? 0 : 3) + (s.best ? 20 + D[1] * 12 : 0) - this.veil(e, top) * 3; if (q < bs) continue; const lit = q - Math.min(4, this.veil(top, mad(top, SUN, 26))) * 2; if (lit > bs) { bs = lit; best = s; } }
     return best;
   }
+  // How tall it stands in the picture (as a share of the height), if it is in there with nothing much in front of it.
+  seen(p, size, V, most = .5) {
+    const D = sub(p, V.p), z = dot(D, V.f), t = Math.tan(V.fov / 2), asp = this.R.outW / this.R.outH, s = norm(cross(V.f, V.up)); const h = size * .85 / (z * t); if (z < .3 || h < .012 || Math.abs(dot(D, s)) > z * t * asp * .92 || Math.abs(dot(D, cross(s, V.f))) > z * t * .92) return 0;
+    return this.veil(V.p, p) <= most ? h : 0;
+  }
+  // A wood full of birds can look empty when they are all small, brown and behind leaves. One bird is checked every few frames; after some
+  // fifteen seconds without a clear view of any, one comes over to a perch in the open, as near as its kind ever dares.
+  company(dt, P) {
+    const L = this.b, V = P.view; this.alone = (this.alone || 0) + dt; this.look = (this.look || 0) + dt; if (this.look < .1 || !V) return; this.look = 0;
+    const b = L[this.turn = ((this.turn || 0) + 1) % L.length]; const h = !b.K.kite && b.st == 'perch' && b.dist < 11 ? this.seen(b.c, b.scale, V) : 0; if (h) b.sight = this.time; if (h * Math.tan(V.fov / 2) > .025) { this.alone = 0; this.patience = this.rnd.r(9, 24); }
+    if (this.alone < (this.patience || 12) || P.speed > 3.2 || P.air || P.swim) return; let best = null, m = 1e9;
+    for (const o of L) if (!o.K.kite && o.st == 'perch' && o.t > 1.5 && o !== this.lately && !(o.fright > 0) && o.wary < 1.12) { const q = o.dist + (o.K.near[0] > 5 ? 8 : 0) + this.rnd() * 9; if (q < m) { m = q; best = o; } }
+    if (best && this.leave(best, P, 'show')) { this.lately = best; best.guest = true; this.alone = -4; } else this.alone -= 1.2;   // no way through just now: try again shortly, with another
+  }
+  // Is there a bird to look at, somewhere near the middle of the view?
+  watched(V) { return this.b.some(b => { if (!(this.time - b.sight < 2.6) || b.st != 'perch') return false; const D = sub(b.c, V.p); return dot(D, V.f) > len(D) * .93; }); }
   // Choose somewhere to go and a way of getting there. Fleeing, that is away from the squirrel; otherwise it stays in the
   // squirrel's surroundings, but never within the distance at which it would be uneasy.
   pick(b, P, mode) {
     const r = this.rnd, K = b.K, f = this.f, e = P.eye, flee = mode == 'flee', L = [], away = flat(sub(b.c, e)), safe = K.flee * ALERT * b.wary + .4, lead = b.follow;
-    for (let i = 0; i < (flee ? 40 : 60); i++) {
-      const wide = i < 24 ? 1.7 : 2.9, from = flee ? b.c : lead || e, [r0, r1] = flee ? [6, 15] : lead ? [.8, 3.5] : K.near, dir = flee ? away : null; let s;
-      if (mode == 'ground' || (!flee && !lead && r() < K.ground)) { const a = r() * TAU, l = mode == 'ground' ? r.r(1.4, 3.8) : r.r(r0, r1), c = mode == 'ground' ? b.c : e; s = this.onGround(c[0] + Math.cos(a) * l, c[2] + Math.sin(a) * l); }
+    for (let i = 0; i < (flee ? 40 : mode == 'show' ? 110 : 60); i++) {
+      const show = mode == 'show', wide = show ? 1.5 : i < 24 ? 1.7 : 2.9, from = flee ? b.c : lead && !show ? lead : e, [r0, r1] = flee ? [6, 15] : show ? [safe, safe + 2.6] : lead ? [.8, 3.5] : K.near, dir = flee ? away : show ? P.fwd : null; let s;
+      if (mode == 'ground' || (!flee && !lead && r() < (show ? K.ground * .5 : K.ground))) { const a = show ? Math.atan2(P.fwd[2], P.fwd[0]) + (r() - .5) * 1.3 : r() * TAU, l = mode == 'ground' ? r.r(1.4, 3.8) : r.r(r0, r1), c = mode == 'ground' ? b.c : e; s = this.onGround(c[0] + Math.cos(a) * l, c[2] + Math.sin(a) * l); }
       else s = K.cling ? this.onTrunk(this.near(this.trunks, from, r0, r1, dir, wide)) : this.onBranch(this.near(this.seats, from, r0, r1, dir, wide));
       if (!s) continue; const D = sub(s.p, e), l = len(D), h = s.p[1] - f.ground(s.p[0], s.p[2]); if (l < safe || this.b.some(o => o !== b && len(sub(o.to?.p || o.p, s.p)) < .45)) continue;
-      let q = r() * 3; if (h < K.low[0] - .05 || h > K.low[1]) q -= 3; q += flee ? Math.min(l, 15) * .22 + 1.5 * dot(norm(sub(s.p, b.c)), away) : dot(norm(D), P.fwd) * 1.2 - Math.abs(l - lerp(K.near[0], K.near[1], .35)) * .3; L.push([q, s]);
+      let q = r() * 3; if (h < K.low[0] - .05 || h > K.low[1]) q -= 3; if (show && !this.framed(s.p, P.view)) continue; if (show) q += 5 - Math.abs(l - safe - .5) * 2.2; q += flee ? Math.min(l, 15) * .22 + 1.5 * dot(norm(sub(s.p, b.c)), away) : dot(norm(D), P.fwd) * 1.2 - (show ? 0 : Math.abs(l - lerp(K.near[0], K.near[1], .35)) * .3); L.push([q, s]);
     }
-    L.sort((x, y) => y[0] - x[0]); if (!flee && mode != 'ground') { const T = L.slice(0, 5); for (const x of T) x[0] += 4 - Math.min(4, this.veil(e, x[1].p));   // where it can be seen, if there is a choice
+    L.sort((x, y) => y[0] - x[0]); if (mode == 'show') { const T = []; for (const x of L.slice(0, 28)) { const v = this.veil(e, add(x[1].p, [0, b.scale * .5, 0])); if (v < 2) T.push([x[0] - v * 5, x[1]]); if (T.length > 7) break; } T.sort((x, y) => y[0] - x[0]); L.splice(0, L.length, ...T); } else if (!flee && mode != 'ground') { const T = L.slice(0, 5); for (const x of T) x[0] += 4 - Math.min(4, this.veil(e, x[1].p));   // where it can be seen, if there is a choice
       T.sort((x, y) => y[0] - x[0]); L.splice(0, T.length, ...T); }
     for (const [, s] of L.slice(0, flee ? 9 : 6)) { const w = this.plan(b, s, P, mode); if (w) return w; }
     // hemmed in by twigs: brush past the thin ones; and if even that fails, go, whatever is in the way
     if (flee && b.st == 'perch') for (let i = 0; i < 90; i++) { const push = i < 35 ? 1 : i < 70 ? 2 : 3, a = Math.atan2(away[2], away[0]) + r.g() * (1 + push * .4), l = r.r(3, 13), x = b.c[0] + Math.cos(a) * l, z = b.c[2] + Math.sin(a) * l, s = i % 3 == 2 ? this.onGround(x, z) : K.cling ? this.onTrunk(this.near(this.trunks, b.c, 2, 18)) : this.onBranch(this.near(this.seats, b.c, 2, 18)), w = s && len(sub(s.p, e)) > K.flee * 1.3 && this.plan(b, s, P, mode, push); if (w) return w; }
     return null;
   }
+  framed(p, V) { const D = sub(p, V.p), z = dot(D, V.f), t = Math.tan(V.fov / 2) * .8, s = norm(cross(V.f, V.up)); return z > 0 && Math.abs(dot(D, s)) < z * t * this.R.outW / this.R.outH && Math.abs(dot(D, cross(s, V.f))) < z * t; }
   // A flight path: out along the push of the legs, in from a little below so that the last climb takes off the speed.
   plan(b, s, P, mode, push = 0) {
     const r = this.rnd, f = this.f, A = b.c, N = s.cling ? s.n : UP, B = mad(s.p, N, this.stand(b, s) * b.scale), D = sub(B, A), L = len(D); if (L < .5) return null; const h = flat(D), e = P.eye, d0 = len(sub(A, e)), moving = b.st == 'fly', flee = mode == 'flee';
@@ -201,7 +221,7 @@ export class Birds {
   leave(b, P, mode) {
     const w = this.pick(b, P, mode); b.follow = null; if (!w) { if (mode == 'flee') { b.retry = .12; } else b.stay = b.t + 2; return false; }
     b.st = 'crouch'; b.t = 0; b.way = w; b.to = w.s; b.flee = mode == 'flee'; b.T = b.flee ? .045 : this.rnd.r(.08, .13); b.act = null;
-    if (b.flee) { this.stats.fled++; b.wary = 1.35; b.alert = 0; this.S.alarm?.(b.k, b.c, b.dist); }
+    if (b.flee) { this.stats.fled++; b.wary = 1.35; b.guest = false; b.alert = 0; this.S.alarm?.(b.k, b.c, b.dist); }
     // company: what one great tit does the others soon do too, and fright is catching
     for (const o of this.b) if (o !== b && o.st == 'perch' && !o.K.kite) { const l = len(sub(o.c, b.c)); if (b.flee && l < 5 && this.rnd() < .75) o.fright = this.rnd.r(.08, .5); else if (!b.flee && b.K.flock && o.k == b.k && l < 14 && !mode) { o.stay = o.t + this.rnd.r(.4, 2.2); o.follow = w.s.p; } }
     return true;
@@ -209,7 +229,7 @@ export class Birds {
   launch(b) { const w = b.way; b.st = 'fly'; b.t = 0; this.set(b); b.sp = b.flee ? 3.6 : 2.75; b.v = norm(sub(w.C[1], w.C[0])); b.ph = 0; this.stats.flights++; this.S.flutter?.(b.c, b.k == 2 || b.k == 4 ? 1.4 : 1, b.dist); }
   set(b) { b.s = b.u = b.up = b.cycle = b.wave = b.arc = 0; b.shy = NONE; }
   settle(b) {
-    const s = b.at = b.to; b.to = b.way = null; b.st = 'perch'; b.t = 0; b.p = s.p; b.stay = this.rnd.r(...(b.k == 1 ? [4, 13] : s.ground ? [7, 24] : [9, 34])); b.act = null; b.next = this.rnd.r(.5, 1.4); b.hop = 1; b.hang = false; b.hk = 0; b.N = s.cling ? s.n : UP; b.dip = 1; b.shuffle = .28;
+    const s = b.at = b.to; b.to = b.way = null; b.st = 'perch'; b.t = 0; b.p = s.p; b.stay = this.rnd.r(...(b.k == 1 ? [4, 13] : s.ground ? [7, 24] : [9, 34])); if (b.guest) { b.guest = false; b.stay = this.rnd.r(12, 26); } b.act = null; b.next = this.rnd.r(.5, 1.4); b.hop = 1; b.hang = false; b.hk = 0; b.N = s.cling ? s.n : UP; b.dip = 1; b.shuffle = .28;
     if (s.cling) { b.dir = 1; b.face = upright(s.n); } else if (s.ground) b.face = flat(b.v); else { const f = flat(cross(s.d, UP)); b.side = dot(f, b.v) > 0 ? 1 : -1; }
     b.lean = Math.asin(clamp(b.Z[1], -1, 1)); if (b.k == 2) b.tailK = .9;
   }
@@ -217,7 +237,7 @@ export class Birds {
   // ---- every frame ------------------------------------------------------------------------------------------------
   update(dt, P, time, sway) {
     const e = this.eye = P.eye, r = this.rnd; this.time = time; this.now = this.S.ctx?.currentTime || 0;
-    if (!this.ready) { this.ready = true; for (const b of this.b) { if (b.K.kite) continue; b.c = e; b.v = [0, 0, 1]; b.st = 'none'; let s = null; for (let i = 0; i < 80 && !s; i++) { const [r0, r1] = b.K.near; s = b.K.cling ? this.onTrunk(this.near(this.trunks, e, r0, r1)) : this.onBranch(this.near(this.seats, e, r0, r1)); if (s && len(sub(s.p, e)) < b.K.flee * ALERT + .4) s = null; } if (b.first) s = this.debut(P) || s; b.to = s; b.p = s.p; b.c = mad(s.p, s.cling ? s.n : UP, this.stand(b, s) * b.scale); b.dist = len(sub(b.c, e)); this.settle(b); b.t = 2 + r() * 4; b.dip = 0; b.shuffle = 0; b.lean = b.K.lean; if (b.first) { b.stay = 26; if (s.ground) b.face = s.d; } } this.bind(); }
+    if (!this.ready) { this.ready = true; for (const b of this.b) { if (b.K.kite) continue; b.c = e; b.v = [0, 0, 1]; b.st = 'none'; let s = null; for (let i = 0; i < 80 && !s; i++) { const [r0, r1] = b.K.near; s = b.K.cling ? this.onTrunk(this.near(this.trunks, e, r0, r1)) : this.onBranch(this.near(this.seats, e, r0, r1)); if (s && len(sub(s.p, e)) < b.K.flee * ALERT + .4) s = null; } if (b.first) s = this.debut(P) || s; b.to = s; b.p = s.p; b.c = mad(s.p, s.cling ? s.n : UP, this.stand(b, s) * b.scale); b.dist = len(sub(b.c, e)); this.settle(b); b.t = 2 + r() * 4; b.dip = 0; b.shuffle = 0; b.lean = b.K.lean; if (b.first) { b.stay = 45; if (s.ground) b.face = s.d; } } this.bind(); }
     const goal = P.goal ? P.goal.p : null;
     for (const b of this.b) {
       b.t += dt; if (b.K.kite) { this.soar(b, dt, time); continue; }
@@ -225,7 +245,7 @@ export class Birds {
       if (b.voice) { b.voice.at = b.c; b.singing = b.voice.until > this.now && b.st == 'perch'; b.gape += ((b.singing && b.k != 4 ? .5 + .5 * Math.sin(time * 23) : 0) - b.gape) * ease(dt, 30); }
       if (b.st == 'perch') this.perched(b, P, dt, sway, goal); if (b.st == 'crouch') this.crouched(b, dt, sway); if (b.st == 'fly') this.flying(b, P, dt);
     }
-    for (const k in this.at) this.at[k].needsUpdate = true;
+    this.company(dt, P); for (const k in this.at) this.at[k].needsUpdate = true;
   }
 
   // Is it time to go? Too near; or coming on so fast that it would be here within a second; or a leap aimed this way.

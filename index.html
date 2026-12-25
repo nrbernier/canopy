@@ -76,6 +76,7 @@ h1{font:400 clamp(58px,15vw,132px)/.95 Marcellus,'Times New Roman',serif;letter-
 #panel .wide{width:100%;min-height:46px;margin-top:10px;border-radius:10px;background:rgba(243,241,228,.1)}
 #version{margin-top:14px;padding-top:12px;border-top:1px solid rgba(243,241,228,.12)}#latest{min-height:44px;padding:0;font-size:15px;color:var(--dim);text-decoration:underline;text-underline-offset:3px}#latest:disabled{opacity:.5}
 #panel small{display:block;color:var(--dim);font-size:14px}
+@media (max-height:480px){#panel{top:calc(10px + var(--t));right:calc(76px + var(--r));max-height:calc(100% - 20px - var(--t) - var(--b));padding:8px 18px 10px;width:340px}#panel .l{min-height:42px}#panel .wide{width:calc(60% - 4px);min-height:44px;font-size:15px;white-space:nowrap;vertical-align:top}#panel #close{width:calc(40% - 4px);margin-left:8px}#latest{white-space:nowrap}#version{margin-top:8px;padding-top:4px;display:flex;align-items:center;justify-content:space-between;gap:12px}#version[hidden]{display:none}}
 </style>
 <div id="hud"><div id="aim"></div><div id="place" aria-live="polite"></div><div id="stick"><div id="nub"></div></div><button id="leap">Leap</button></div>
 <button id="gear" aria-label="Settings" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 6h9M15 6h3M2 14h3M9 14h9"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg></button>
@@ -86,8 +87,7 @@ h1{font:400 clamp(58px,15vw,132px)/.95 Marcellus,'Times New Roman',serif;letter-
   <div class="l"><span>Show paws</span><button id="pawb" aria-pressed="true">On</button></div>
   <div class="l"><span>Detail</span><span class="seg"><button data-q="low">Low</button><button data-q="medium">Medium</button><button data-q="high">High</button></span></div>
   <small>Changing detail regrows the forest.</small>
-  <button class="wide" id="back">Return to the clearing</button>
-  <button class="wide" id="close">Close</button>
+  <button class="wide" id="back">Return to the clearing</button><button class="wide" id="close">Close</button>
   <div id="version" hidden><small id="offline" role="status"></small><button id="latest">Get the latest version</button></div>
 </div>
 <script type="module" src="js/main.js"></script>

@@ -274,6 +274,12 @@ export function plant(field, opt = {}) {
     t.log = pts;
   }
   { const R = rng(151), t = F.tree({ name: 'Fallen branches', key: 'sticks', base: [0, 0, 0], H: 1, mat: M('oak'), moss: .35, leaf: null }); for (let i = 0; i < 130; i++) { const a = R() * TAU, q = 3 + 25 * Math.sqrt(R()), x = Math.cos(a) * q, z = Math.sin(a) * q, L = R.r(.35, 1.9), r = R.r(.007, .018) + L * .008, d = R() * TAU, pts = spine(R, [x, 0, z], [Math.cos(d), 0, Math.sin(d)], L, r, r * .4, .09, { gnarl: .55 }); for (const p of pts) p[1] = field.ground(p[0], p[2]) + r * .7 + (p[1]) * .35; const b = F.branch(t, 1, pts, { loose: true, wob: .15, mat: M(['oak', 'beech', 'dead', 'birch'][R.i(4)]), moss: R.r(0, .7) }); if (L > .8) for (let j = 0; j < 3; j++) { const e = at(pts, R.r(.3, .9)); F.branch(t, 2, spine(R, e.p, [R.g(), .35, R.g()], R.r(.15, .5), e.r * .6, .003, .07, { gnarl: .6 }), { mat: b.mat, moss: b.moss }); } } }
+  { // a dead limb that came down by the clearing and rests on its own twigs: the robin's lookout
+    const R = rng(157), t = F.tree({ name: 'Fallen branches', key: 'perch', base: [-6.9, 0, 10.2], H: 1, mat: M('dead'), moss: .12, leaf: null, tint: () => [.86, .8, .72] }), pts = [], a = [-7.75, 10.0], b = [-6.0, 10.35];
+    for (let i = 0; i <= 26; i++) { const q = i / 26, x = lerp(a[0], b[0], q) + .07 * Math.sin(q * 5), z = lerp(a[1], b[1], q) - .09 * Math.sin(q * 4), g = field.ground(x, z); pts.push([x, g + .02 + .40 * Math.pow(Math.sin(Math.min(1, q * 1.12) * Math.PI * .5 + (q > .55 ? (q - .55) * .5 : 0)), 1.4) + .02 * Math.sin(q * 11), z, lerp(.036, .010, q)]); }
+    F.branch(t, 1, pts, { loose: true, wob: .12 });
+    for (const [q, d, L] of [[.42, [.25, -.85, .75], .52], [.55, [.45, .8, -.5], .42], [.68, [.3, -.75, -.8], .5], [.82, [.75, .5, .45], .36]]) { const e = at(pts, q), c = spine(R, e.p, d, L, e.r * .62, .003, .07, { gnarl: .4 }); for (const p of c) p[1] = Math.max(p[1], field.ground(p[0], p[2]) + .004); F.branch(t, 2, c, { moss: 0 }); }
+  }
   { // 14. A trunk that slid into the lake long ago: a pier for squirrels
     const R = rng(163), a = PIER, d = [Math.cos(a), 0, Math.sin(a)], r = shore(a), p0 = [d[0] * (r - 4.4), 0, d[2] * (r - 4.4)], p1 = [d[0] * (r + 7.6) - d[2] * 1.6, WATER - .16, d[2] * (r + 7.6) + d[0] * 1.6]; p0[1] = field.ground(p0[0], p0[2]) + .34;
     const t = F.tree({ name: 'The drowned trunk', key: 'pier', base: p0, H: 2, mat: M('dead'), moss: .5, leaf: null, tint: () => [.7, .66, .6] }), pts = [];
