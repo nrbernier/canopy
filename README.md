@@ -21,7 +21,7 @@ Then open http://localhost:8123. It needs a browser with WebGL 2. Detail is chos
 
 ## How it works
 
-- **The forest is grown by code.** Each hero tree has its own hand-written recipe and a fixed seed, so it is the same forest every time (`trees.js`).
+- **The forest is grown by code.** Each hero tree has its own hand-written recipe and a fixed seed, so it is the same forest every time (`trees.js`). Limbs grow until they meet the outline typical of the species: a dome for beech and oak, a cone for spruce, a cloud on a bare mast for pine. `node tools/measure-trees.mjs` prints height, girth, crown and taper of each.
 - **One distance field for everything you can stand on.** Bark is sculpted from it and the squirrel climbs it, so what you see is what you grip (`field.js`, `woodmesh.js`, `player.js`).
 - **The island.** The shoreline is a curve with bays and points; the squirrel stops at the water, and if it falls in it swims back. 27 trees have a recipe of their own. Over a hundred more, mostly toward the shore, repeat them turned, scaled or leaning: they share bark and leaves in memory, and the distance field looks them up at their original, so they can be climbed too (`field.js`, `trees.js`).
 - **The lake.** Found per pixel by intersecting the view ray with the surface: the bed bent and tinted by depth, reflections traced on screen and completed from a panorama of the far bank taken while loading, ripples where the wind touches down or something falls in (`COMP_FS` in `glsl.js`).

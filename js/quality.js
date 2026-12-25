@@ -1,7 +1,7 @@
 // Three tiers; the game picks one from the device and then adapts its resolution to the measured frame time.
 export const TIERS = {
   low:    { fur: 9, motes: 420, tufts: 700, floor: [['leaf', 34, .1, 0, 8, 14], ['leaf', 40, .22, 1, 8, 14], ['grass', 28, .3, 2, 0, 15], ['sorrel', 24, .17, 3, 0, 16], ['tuft', 40, .035, 4, 0, 17]],
-            tex: 512,  shadow: 2048, taps: 5, shafts: 8,  ao: 5, wood: [32, 14], woodMid: [7, 5], near: .7, relief: 1.5, leaf0: 1.0, leaf1: 5,  thin: .0019, thinLeaf: 13, mirror: [12, 1.42, 5], pano: 384, farLeaf: .22, farWood: .034, aniso: 2, phases: 8, photo: [192, 320, 4], maxPx: 1.0e6, scale: .6 },
+            tex: 512,  shadow: 2048, taps: 5, shafts: 8,  ao: 5, wood: [32, 14], woodMid: [7, 5], near: .7, relief: 1.5, leaf0: 1.0, leaf1: 5,  thin: .0015, thinLeaf: 13, mirror: [12, 1.42, 5], pano: 384, farLeaf: .22, farWood: .034, aniso: 2, phases: 8, photo: [192, 320, 4], maxPx: 1.0e6, scale: .6 },
   medium: { fur: 14, motes: 620, tufts: 1400, floor: [['leaf', 52, .085, 0, 8, 14], ['leaf', 52, .2, 1, 8, 14], ['grass', 40, .27, 2, 0, 15], ['sorrel', 34, .15, 3, 0, 16], ['tuft', 64, .03, 4, 0, 17]],
             tex: 1024, texD: 512, shadow: 3072, taps: 7, shafts: 12, ao: 7, wood: [44, 18], woodMid: [9, 7], near: .9, relief: 2.2, leaf0: 1.5, leaf1: 7,  thin: .0014, thinLeaf: 18, mirror: [18, 1.28, 7], pano: 640, farLeaf: .28, farWood: .024, aniso: 4, phases: 8, photo: [256, 416, 6], maxPx: 1.7e6, scale: .67 },
   high:   { fur: 22, motes: 900, tufts: 2800, floor: [['leaf', 76, .075, 0, 8, 14], ['leaf', 72, .19, 1, 8, 14], ['grass', 56, .25, 2, 0, 15], ['sorrel', 48, .13, 3, 0, 16], ['tuft', 100, .027, 4, 0, 17]],

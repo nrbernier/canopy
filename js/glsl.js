@@ -244,6 +244,9 @@ void main(){
   float up = dot(N, V); if (up < 0.) N = -N;
   float v1 = vI.x, v2 = fract(vI.w*7.7 + vI.y*3.1);
   vec3 tint = mix(vec3(.8,.9,.82), vec3(1.22,1.1,.9), v1)*mix(.82, 1.2, v2); if (stem < .5) al *= k.rgb*tint;
+#ifndef CARD
+  if (vI.z > 7.5 && vI.z < 8.5 && vUV.z >= 0.) al *= vec3(.62,.60,.70);   // scanned fir sprays, darkened to the green of spruce
+#endif
   Surf s; s.P = vP; s.N = N; s.V = V; s.albedo = al; s.trans = stem > .5 ? vec3(0.) : al*vec3(1.38,1.28,.52)*k.a; s.rough = code > 2.5 && code < 3.5 ? .95 : code > 3.5 && code < 4.5 ? .34 : .5; s.ao = ao; s.spec = code > 2.5 && code < 3.5 ? .08 : .75;
   o = shade(s, r);
 }`;
@@ -253,7 +256,7 @@ export const BAKE_VS = /* glsl */`precision highp float; in vec3 position; in ve
 void main(){ vN = normal; vUV = aUV; vZ = position.z; vR = aPiv.w; gl_Position = vec4((position.x - uBox.x)/(uBox.y - uBox.x)*2. - 1., (position.y - uBox.z)/(uBox.w - uBox.z)*2. - 1., -position.z, 1.); }`;
 export const BAKE_FS = /* glsl */`precision highp float; precision highp sampler2DArray; in vec3 vN; in vec3 vUV; in float vZ; in float vR; out vec4 o; uniform sampler2DArray tLeafC; uniform float uPass;
 vec3 lin(vec3 c){ return c*c*(c*.305306 + .682171) + c*.012523; }
-void main(){ vec3 al; if (vUV.z < 0.) al = vUV.z < -5.5 ? mix(vec3(.10,.062,.045), vec3(.21,.155,.12), vR) : vUV.z < -1.5 ? vec3(.034,.062,.020)*(.7 + .6*vR) : vec3(.085,.062,.034); else { vec4 c = texture(tLeafC, vUV); if (c.a < .45) discard; al = lin(c.rgb); }
+void main(){ vec3 al; if (vUV.z < 0.) al = vUV.z < -5.5 ? mix(vec3(.10,.062,.045), vec3(.21,.155,.12), vR) : vUV.z < -1.5 ? vec3(.034,.078,.020)*(.7 + .6*vR) : vec3(.085,.062,.034); else { vec4 c = texture(tLeafC, vUV); if (c.a < .45) discard; al = lin(c.rgb); }
   vec3 n = normalize(vN); if (n.z < 0.) n = -n; o = uPass < .5 ? vec4(sqrt(al), 1.) : vec4(n*.5 + .5, clamp(.75 + vZ*1.6, 0., 1.)); }`;
 
 export const CUT_FS = /* glsl */`precision highp float; precision highp sampler2DArray; in vec3 vUV; out vec4 o; uniform sampler2DArray tLeafC;
@@ -445,7 +448,7 @@ export const FAR_FS = COMMON + BANK + /* glsl */`
 in vec3 vP; in float vE; out vec4 o;
 vec2 h2(vec2 p){ p = fract(p*vec2(.1031,.1030)); p += dot(p, p.yx + 33.33); return fract((p.xx + p.yx)*p.xy); }
 void main(){ float y0 = vP.y - uWater; if (vE < 9. && y0 < 7.){ float a = atan(vP.z, vP.x)*58., tr = texture(tNoise, vec3(a*.24, vP.y*.05, .4)).r*.6 + texture(tNoise, vec3(a*.7, vP.y*.12, .7)).g*.4, lf = texture(tNoise, vec3(a*.11, vP.y*.16, .2)).b*.6 + texture(tNoise, vec3(a*.4, vP.y*.5, .9)).a*.4; vec3 c = mix(vec3(.05,.052,.034), vec3(.20,.26,.10), smoothstep(.35, .8, lf + vP.y*.02))*mix(.5, 1.2, smoothstep(.4,.62,tr));
-    float reed = smoothstep(1.7, .9, y0 + (texture(tNoise, vec3(a*1.9, .3, .6)).r - .5)*1.6)*smoothstep(.42, .55, texture(tNoise, vec3(a*.045, .1, .8)).g); c = mix(c, vec3(.40,.42,.17)*(.55 + .7*texture(tNoise, vec3(a*3.1, vP.y*.2, .1)).b), reed); o = vec4(c*1.5*(.4 + .6*smoothstep(-.1, .5, y0)), .5); return; }
+    float bed = smoothstep(.34, .66, texture(tNoise, vec3(a*.045, .1, .8)).g*.75 + texture(tNoise, vec3(a*.16, .6, .3)).r*.25), reed = smoothstep(2.1*bed + .05, 1.2*bed - .35, y0 + (texture(tNoise, vec3(a*1.9, .3, .6)).r - .5)*1.3*bed); c = mix(c, vec3(.40,.42,.17)*(.55 + .7*texture(tNoise, vec3(a*3.1, vP.y*.2, .1)).b), reed); o = vec4(c*1.5*(.4 + .6*smoothstep(-.1, .5, y0)), .5); return; }
   vec2 p = vP.xz/6.4, c = floor(p); float b = 9., b2 = 9.; vec2 bd = vec2(0.), bi = c; p += (texture(tNoise, vP*.09).rg - .5)*.9; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ vec2 q = c + vec2(x,y), d = q + .15 + .7*h2(q*17.3 + 5.) - p; float l = dot(d,d); if (l < b){ b2 = b; b = l; bd = d; bi = q; } else b2 = min(b2, l); }
   float k = sqrt(b), dist = length(vP - uCam), lod = smoothstep(700., 90., dist), n = texture(tNoise, vP*.42).r*.6 + texture(tNoise, vP*1.3).g*.4; vec3 N = normalize(vec3(-bd.x*1.7, .7, -bd.y*1.7) + (vec3(texture(tNoise, vP*.5).rgb) - .5)*2.2*lod); vec2 r = h2(bi*3.1 + 9.);
   vec3 al = mix(vec3(.040,.075,.018), vec3(.085,.115,.026), r.x)*mix(1., .5, step(.85, r.y))*mix(1., .35 + 1.3*n, lod); float sh = smoothstep(.0, .3, sqrt(b2) - k + (n - .5)*.35*lod)*smoothstep(.95, .3, k + (n - .5)*.4*lod), nl = max(dot(N, uSun), 0.);

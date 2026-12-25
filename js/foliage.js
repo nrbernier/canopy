@@ -51,8 +51,9 @@ function conifer(kind, rects, lod) {
     for (let i = 0; i < 9; i++) { const t = .1 + i * .088, a = along(main, t); sd = -sd; const side = norm(cross(a.d, [0, 0, 1])); arms.push([curve(a.p, add(mul(a.d, .75), mul(side, .8 * sd)), lerp(.44, .16, t) * R.r(.85, 1.1), 4, [0, .25, -.22], R, .04), .9]); }
     for (const [c, k] of arms) {
       let L = 0; for (let i = 1; i < c.length; i++) L += len(sub(c[i], c[i - 1]));
-      if (lod == 0) { g.stem(c, .0075 * k, .004, R()); const n = Math.round(L * 150); for (let i = 0; i < n; i++) { const a = along(c, i / n), z = i * 2.4 + R.g() * .4, side = norm(cross(a.d, [0, 0, 1])), up = cross(side, a.d); let o = add(mul(side, Math.cos(z)), mul(up, Math.sin(z) * .75 + .22)); g.needle(a.p, add(mul(a.d, .8), o), a.d, .043 * R.r(.8, 1.15), .0058, R(), 1); } }
-      else { const a = along(c, 0), e = c[c.length - 1], d = sub(e, a.p), rc = rects[R.i(rects.length)]; for (const z of [0, 1.15, -1.15]) g.leaf(a.p, d, rot([0, 0, 1], norm(d), z), L * 1.12, rc, LEAVES.indexOf('fir'), 1, R(), { flat: true, curl: .1, fold: 0, wide: .62 }); }
+      if (lod != 1) { const far = lod == 2; g.stem(c, .0075 * k, .004, R()); const n = Math.round(L * (far ? 120 : 150));   // 2: fewer, broader needles, to be photographed for the distance
+        for (let i = 0; i < n; i++) { const a = along(c, i / n), z = i * 2.4 + R.g() * .4, side = norm(cross(a.d, [0, 0, 1])), up = cross(side, a.d); let o = add(mul(side, Math.cos(z)), mul(up, Math.sin(z) * .75 + .22)); g.needle(a.p, add(mul(a.d, .8), o), a.d, .043 * R.r(.8, 1.15) * (far ? 1.15 : 1), far ? .015 : .0058, R(), 1); } }
+      else { const a = along(c, 0), e = c[c.length - 1], d = sub(e, a.p), rc = rects[R.i(rects.length)]; for (const z of [0, 1.15, -1.15]) g.leaf(a.p, d, rot([0, 0, 1], norm(d), z), L * 1.12, rc, LEAVES.indexOf('fir'), 1, R(), { flat: true, curl: .1, fold: 0, wide: .40 }); }
     }
   } else { // pine: bare wood, then bottlebrush tufts of long paired needles
     const main = curve([0, 0, 0], [0, 1, 0], .55, 4, [0, 0, .25], R, .06), arms = [main]; for (let i = 0; i < 4; i++) { const a = along(main, .25 + i * .17), z = i * 2.3; arms.push(curve(a.p, [Math.cos(z) * .75, .8, Math.sin(z) * .55 + .25], .3 * R.r(.8, 1.1), 3, [0, .3, .4], R, .05)); }
@@ -99,6 +100,7 @@ export function floorGeometry(rects) {
   const tuft = new Geo(); for (let i = 0; i < 6; i++) { const a = i * 2.4, o = [Math.cos(a), 0, Math.sin(a)], w = .13, b = tuft.p.length / 3, s = [-o[2], 0, o[0]]; tuft.vert([o[0] * .25 - s[0] * w, -.1, o[2] * .25 - s[2] * w], [0, 1, 0], 0, 0, -3, [0, 0, 0], 0); tuft.vert([o[0] * .25 + s[0] * w, -.1, o[2] * .25 + s[2] * w], [0, 1, 0], 1, 0, -3, [0, 0, 0], 0); tuft.vert([o[0] * .85, 1, o[2] * .85], norm([o[0], 1.2, o[2]]), .5, 1, -3, [0, 0, 0], 0); tuft.i.push(b, b + 1, b + 2); }
   return { leaf, grass, sorrel, tuft };
 }
+export const sprayForCard = (rects) => conifer('spruce', rects.fir, 2);
 export function twigGeometry(rects) {
   const out = TWIGS.map((k) => {
     const lods = [0, 1].map((l) => BROAD[k] ? broad(k, rects[k], l) : k == 'spruce' || k == 'pine' ? conifer(k, rects.fir, l) : k == 'ivy' ? ivy(rects.ivy, l) : k == 'reed' ? reed(rects.grass, l) : k == 'lily' ? lily(l) : fern(k, rects.fern, l));

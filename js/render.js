@@ -2,7 +2,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import * as G from './glsl.js';
 import { MATS, LEAVES, TWIGS } from './trees.js';
-import { twigGeometry, floorGeometry, fungi } from './foliage.js';
+import { twigGeometry, sprayForCard, floorGeometry, fungi } from './foliage.js';
 import { rng, v3, noise3, fbm2, clamp, lerp, smooth } from './math.js';
 import { GN, GS, WATER, farShore } from './field.js';
 
@@ -81,7 +81,7 @@ export class Renderer {
     const attr = (geo, g) => { geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(g.p), 3)); geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(g.n), 3)); geo.setAttribute('aUV', new THREE.BufferAttribute(new Float32Array(g.u), 3)); geo.setAttribute('aPiv', new THREE.BufferAttribute(new Float32Array(g.v), 4)); geo.setIndex(g.i); return geo; };
     const inst = (geo, count, dyn) => { const g = new THREE.InstancedBufferGeometry(); for (const a in geo.attributes) g.setAttribute(a, geo.attributes[a]); g.setIndex(geo.index); const at = new THREE.InstancedBufferAttribute(new Float32Array(count), 1); if (dyn) at.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aIdx', at); g.instanceCount = 0; return g; };
     this.kinds.forEach(K => { K.geo = K.lods.map(l => attr(new THREE.BufferGeometry(), l)); });
-    this.bakeCards();
+    this.spray = attr(new THREE.BufferGeometry(), sprayForCard(this.rects)); this.bakeCards();
 
     // --- wood patches
     const grid = (a, b) => { const p = [], ix = []; for (let j = 0; j <= b; j++) for (let i = 0; i <= a; i++) p.push(i / a, j / b); for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) { const o = j * (a + 1) + i; ix.push(o, o + 1, o + a + 1, o + 1, o + a + 2, o + a + 1); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 2)); g.setIndex(ix); return g; };
@@ -113,7 +113,7 @@ export class Renderer {
     { const f = fungi(); [f.bracket, f.mushroom].forEach((m, k) => { const L = F.props.filter(p => p.kind == k), g = new THREE.InstancedBufferGeometry(), A = new Float32Array(L.length * 4), B = new Float32Array(L.length * 4); L.forEach((p, i) => { A.set([...p.p, p.s], i * 4); B.set([...p.n, p.a], i * 4); }); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(m.p), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(m.n), 3)); g.setAttribute('aCol', new THREE.BufferAttribute(new Float32Array(m.c), 3)); g.setAttribute('aP', new THREE.InstancedBufferAttribute(A, 4)); g.setAttribute('aN', new THREE.InstancedBufferAttribute(B, 4)); g.setIndex(m.ix); g.instanceCount = L.length; const d = { d: { BRACKET: k == 0 ? 1 : 0 }, side: 2 }; add(this.scene, g, this.mat(G.PROP_VS, G.PROP_FS, d)); add(this.shadowScene, g, this.mat(G.PROP_VS, G.NONE_FS, d)); }); }
 
     // --- the outer belt: whole trees that repeat others. Far away each is one thinned mesh; near the squirrel cull() hands out their real parts.
-    const FR = rng(77), find = (k) => F.trees.find(t => t.key == k), names = ['beech', 'oak', 'beech2', 'spruce', 'linden', 'horn', 'plane', 'pine', 'lichen', 'birch', 'hazel'], protos = this.protos = names.map(find), mixK = [0, 0, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 6, 7, 7, 8, 9, 9, 9]; this.bills = [];
+    const FR = rng(77), find = (k) => F.trees.find(t => t.key == k), names = ['beech', 'oak', 'beech2', 'spruce', 'linden', 'horn', 'plane', 'pine', 'lichen', 'birch', 'hazel', 'spruce2', 'young0', 'young7'], protos = this.protos = names.map(find), mixK = [0, 0, 0, 2, 2, 2, 3, 3, 11, 11, 4, 4, 5, 1, 6, 7, 7, 8, 8, 9, 9, 12, 12, 13]; this.bills = [];
     const parts = new Map(); for (const id of new Set(F.copies.map(c => c.proto))) {
       const all = []; W.chunks.forEach((c, i) => { if (c.tree == id) all.push(i); }); const mk = (L) => { const g = inst(this.patch[3], L.length); g.attributes.aIdx.array.set(L); g.instanceCount = L.length; return g; }, cl = this.clumps.filter(c => c.tree == id);
       const leaves = (f) => { const by = new Map(); for (const c of cl) if (this.kinds[c.kind].card) { if (!by.has(c.kind)) by.set(c.kind, []); const m = Math.max(1, Math.round(c.n * f)); for (let j = 0; j < m; j++) by.get(c.kind).push(c.s + j); } return [...by].map(([kind, ids]) => { const g = inst(this.kinds[kind].geo[2], ids.length); g.attributes.aIdx.array.set(ids); g.instanceCount = ids.length; return g; }); };
@@ -144,7 +144,7 @@ export class Renderer {
   bakeCards() {
     const S = 512, n = TWIGS.length, mk = () => { const t = new THREE.WebGLArrayRenderTarget(S, S, n, { depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, type: THREE.UnsignedByteType, format: THREE.RGBAFormat }); t.texture.anisotropy = 4; return t; };
     const a = mk(), b = mk(), m = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: G.BAKE_VS, fragmentShader: G.BAKE_FS, uniforms: { tLeafC: this.u.tLeafC, uBox: U(new THREE.Vector4()), uPass: U(0) }, side: 2 }), sc = new THREE.Scene(), me = new THREE.Mesh(this.quad, m); me.frustumCulled = false; sc.add(me); this.r.setClearColor(0, 0);
-    this.kinds.forEach((K, i) => { if (!K.card) return; me.geometry = K.geo[K.name == 'spruce' || K.name == 'pine' ? 1 : 0]; m.uniforms.uBox.value.set(...K.box);[a, b].forEach((t, p) => { m.uniforms.uPass.value = p; m.uniformsNeedUpdate = true; this.r.setRenderTarget(t, i); this.r.clear(); this.r.render(sc, this.cam); }); });
+    this.kinds.forEach((K, i) => { if (!K.card) return; me.geometry = K.name == 'spruce' ? this.spray : K.geo[K.name == 'pine' ? 1 : 0]; m.uniforms.uBox.value.set(...K.box);[a, b].forEach((t, p) => { m.uniforms.uPass.value = p; m.uniformsNeedUpdate = true; this.r.setRenderTarget(t, i); this.r.clear(); this.r.render(sc, this.cam); }); });
     this.r.setRenderTarget(null); this.u.tImpC.value = a.texture; this.u.tImpN.value = b.texture;
   }
 
