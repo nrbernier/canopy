@@ -32,6 +32,10 @@ Then open http://localhost:8123. It needs a browser with WebGL 2. Detail is chos
 - **Insects.** Ants, beetles, butterflies, hoverflies and orb webs (`insects.js`).
 - **Sound.** Everything, birdsong included, is synthesised (`audio.js`).
 
+## Moving about
+
+The squirrel walks on the distance field (`player.js`). Twigs far thinner than what it stands on bend aside, the thinnest ones are followed along their centre line, and a small hop clears whatever still holds it up. `tools/check-stuck.js` walks straight ahead from 2,800 places and reports anything that stops it. The bark is sculpted in workers from the page's own branches, then checked against them; missing or misplaced strips are made again on the page.
+
 ## Offline
 
 After the first visit the whole game is stored on the device (`sw.js`, `js/offline.js`). A new version downloads in the background and starts the next time the game is opened; "Get the latest version" in the settings does it at once. After changing any file of the game, run `python3 tools/offline.py` before committing, or phones will keep the old version. `npm run check` stops if it was forgotten.

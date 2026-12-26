@@ -17,7 +17,7 @@ export class Field {
     this.h = new Float32Array(GN * GN);
     this.mounds = [];
     this.seg = []; this.n = 0;
-    this.near = { branch: -1, t: 0, seg: -1 };
+    this.near = { branch: -1, t: 0, seg: -1 }; this.brush = 0;   // wood thinner than `brush` gives way (set while the squirrel walks)
   }
   buildGround() {
     for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) {
@@ -85,20 +85,23 @@ export class Field {
   }
   // Signed distance to wood only (no ground); `near` tells which branch, and which copy it belongs to.
   wood(x, y, z) {
-    let d = this.own(x, y, z, -1); const near = this.near; near.copy = null; if (!this.at) return d;
+    // `cap` is only a promise that nothing is nearer; `real` is the distance to wood that is there
+    let d = this.own(x, y, z, -1, this.brush); const near = this.near; near.copy = null; let real = near.branch >= 0 ? d : 1e9; this.real = real; if (!this.at) return d;
     const n = this.cn, i = Math.floor((x + 52) / this.cw), j = Math.floor((z + 52) / this.cw); if (i < 0 || j < 0 || i >= n || j >= n) return d;
     const L = this.at[j * n + i]; if (!L.length) return d;
     let b = near.branch, g = near.seg, t = near.t, r = near.r, q = near.q, w = null;
     for (const c of L) {
       if (y > c.top || Math.hypot(x - c.mid[0], z - c.mid[1]) > c.reach + .4) continue;
-      const o = c.back(x, y, z), e = this.own(o[0], o[1], o[2], c.proto, (c.s < .6 ? .0045 : .0024) / c.s) * c.s;   // needles of small spruces carry no one
-      if (e < d) d = e;
+      const o = c.back(x, y, z), e = this.own(o[0], o[1], o[2], c.proto, Math.max(this.brush, c.s < .6 ? .0045 : .0024) / c.s) * c.s;   // needles of small spruces carry no one
+      if (e < d) d = e; if (near.branch >= 0 && e < real) real = e;
       if (near.branch >= 0 && (b < 0 || near.q * c.s < q)) { b = near.branch; g = near.seg; t = near.t; r = near.r * c.s; q = near.q * c.s; w = c; }
     }
-    near.branch = b; near.seg = g; near.t = t; near.r = r; near.q = q; near.copy = w; return d;
+    near.branch = b; near.seg = g; near.t = t; near.r = r; near.q = q; near.copy = w; this.real = real; return d;
   }
   // Direction of the wood last found, in the world.
   axis() { const S = this.S, o = Math.max(0, this.near.seg) * 8, v = [S[o + 4] - S[o], S[o + 5] - S[o + 1], S[o + 6] - S[o + 2]], c = this.near.copy, l = Math.hypot(...v) || 1, u = [v[0] / l, v[1] / l, v[2] / l]; return c ? c.turn(u) : u; }
+  // The point on the centre line of the wood last found, in the world.
+  core() { const S = this.S, n = this.near, o = n.seg * 8, p = [0, 1, 2].map(k => S[o + k] + (S[o + 4 + k] - S[o + k]) * n.t); return n.copy ? n.copy.fwd(p) : p; }
   own(x, y, z, only, fine = 0) {
     const X = Math.floor((x - X0) / CELL), Y = Math.floor((y - Y0) / CELL), Z = Math.floor((z - X0) / CELL), near = this.near;
     near.branch = -1; near.r = 1; near.q = 1e9;
@@ -106,7 +109,7 @@ export class Field {
     const c = (Y * NX + Z) * NX + X, S = this.S, B = this.B, L = this.list, T = this.tree, e = this.start[c + 1];
     let d = MARGIN, dr = .05, best = 1e9, cur = -1, cd = 1e9, cr = 0;
     for (let i = this.start[c]; i <= e; i++) {
-      const s = i < e ? L[i] : -1, b = s < 0 ? -2 : B[s]; if (only >= 0 && b >= 0 && (T[b] !== only || S[s * 8 + 3] < fine)) continue;
+      const s = i < e ? L[i] : -1, b = s < 0 ? -2 : B[s]; if (b >= 0 && (only >= 0 ? T[b] !== only || S[s * 8 + 3] < fine : S[s * 8 + 3] < fine)) continue;
       if (b !== cur) {
         if (cur >= 0 && cd < 1e8) {                         // fuse the finished branch into the total
           const w = this.wob[cur]; if (w > 0 && cd < .3) { const f = .9 / (cr + .06); cd -= w * cr * noise3(x * f, y * f * .6, z * f); }
@@ -126,9 +129,11 @@ export class Field {
   sd(x, y, z) {
     const g = (y - this.ground(x, z)) * .93, d = this.wood(x, y, z);
     if (g > .5) return Math.min(d, g);
-    const k = Math.min(.28, this.near.r * .9 + .02), h = Math.max(k - Math.abs(d - g), 0) / k;
+    // only real wood swells into the ground; blending the promise as well once raised invisible steps around small trees
+    const w = this.real; if (w > 1e8) return Math.min(d, g);
+    const k = Math.min(.28, this.near.r * .9 + .02), h = Math.max(k - Math.abs(w - g), 0) / k;
     if (g < d) this.near.branch = -1;
-    return Math.min(d, g) - h * h * k * .25;
+    return Math.min(d, Math.min(w, g) - h * h * k * .25);
   }
   // Nearest wood at least `r0` thick, the capsules alone. `out` receives the way out of it and its thickness.
   thick(x, y, z, r0, out) {

@@ -1,6 +1,6 @@
 import { Field, WATER, shore } from './field.js';
 import { plant, inhabit } from './trees.js';
-import { WTEX, layout, sculpt, cut } from './woodmesh.js';
+import { WTEX, layout, sculpt, cut, pack, astray } from './woodmesh.js';
 import { Renderer } from './render.js';
 import { Player } from './player.js';
 import { Input } from './input.js';
@@ -18,10 +18,18 @@ const show = (t) => { const p = prog.tex * .4 + prog.bark * .5 + prog.light * .1
 // Bark is sculpted by a few workers side by side; if workers are unavailable, do it here.
 async function sculptAll(F, field) {
   const total = layout(F), H = Math.ceil(total / WTEX), pos = new Float32Array(WTEX * H * 4), nor = new Float32Array(WTEX * H * 4), n = clamp((navigator.hardwareConcurrency || 4) - 1, 1, 4), done = Array(n).fill(0);
-  try {
-    await Promise.all(done.map((_, i) => new Promise((ok, no) => { const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); w.onerror = (e) => { e.preventDefault?.(); w.terminate(); no(e); }; w.onmessage = ({ data: d }) => { if (d.pos) { pos.set(d.pos, d.a * 4); nor.set(d.nor, d.a * 4); done[i] = 1; w.terminate(); ok(); } else done[i] = d.p; prog.bark = done.reduce((a, b) => a + b, 0) / n; show(); }; w.postMessage({ i, n }); })));
-  } catch (e) {
-    const B = F.branches.length; for (let i = 0; i < B; i += 400) { sculpt(F, field, i, Math.min(B, i + 400), pos, nor, 0); prog.bark = i / B; show(); await breathe(); }
+  const wood = pack(F), job = (i) => new Promise((ok, no) => {
+    const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); let quiet = 0; const end = (f, x) => { clearTimeout(quiet); w.terminate(); f(x); }, alive = () => { clearTimeout(quiet); quiet = setTimeout(end, 25000, no, new Error('worker silent')); }; alive();
+    w.onerror = (e) => { e.preventDefault?.(); end(no, new Error('worker: ' + (e.message || 'could not start'))); };
+    w.onmessage = ({ data: d }) => { alive(); if (d.pos) { if (d.total !== total) return end(no, new Error('worker: another forest')); pos.set(d.pos, d.a * 4); nor.set(d.nor, d.a * 4); done[i] = 1; end(ok); } else done[i] = d.p; prog.bark = done.reduce((a, b) => a + b, 0) / n; show(); };
+    w.postMessage({ i, n, wood, h: field.h, holes: field.holes });
+  });
+  for (const r of await Promise.allSettled(done.map((_, i) => job(i)))) if (r.reason) console.warn(r.reason.message);
+  // whatever did not arrive, or lies away from its branch, is made here
+  const gap = astray(F, pos); if (gap) {
+    console.warn('sculpting branches ' + gap + ' here'); const at = field.at; field.at = undefined;
+    for (let i = gap[0]; i < gap[1]; i += 300) { const to = Math.min(gap[1], i + 300); sculpt(F, field, i, to, pos, nor, 0); prog.bark = (i - gap[0]) / (gap[1] - gap[0]); show(); await breathe(); }
+    field.at = at;
   }
   prog.bark = 1; return cut(F, pos, nor, total);
 }
@@ -83,7 +91,7 @@ async function boot() {
 
   const enter = () => { playing = true; input.active = true; document.body.classList.add('play'); if (input.touch) document.body.classList.add('touch'); S.start(F, field); try { if (!input.touch) { const p = canvas.requestPointerLock?.(); p?.catch?.(() => {}); } } catch {} canvas.focus?.(); };
   $('go').addEventListener('click', enter); addEventListener('keydown', e => { if (!playing && e.code == 'Enter') enter(); });
-  const panel = (on) => { document.body.classList.toggle('menu', on); input.active = playing && !on; if (on) document.exitPointerLock?.(); $('gear').setAttribute('aria-expanded', on); };
+  const panel = (on) => { document.body.classList.toggle('menu', on); input.active = playing && !on; if (on) input.release(); if (on) document.exitPointerLock?.(); $('gear').setAttribute('aria-expanded', on); };
   $('gear').addEventListener('click', () => panel(!document.body.classList.contains('menu'))); $('close').addEventListener('click', () => panel(false)); addEventListener('keydown', e => { if (e.code == 'KeyM' && playing) sound(); });
   const sound = () => { S.set(!S.on); $('snd').setAttribute('aria-pressed', S.on); $('snd').textContent = S.on ? 'On' : 'Off'; }; $('snd').addEventListener('click', sound);
   $('sens').addEventListener('input', e => { input.sens = +e.target.value; save('sens', input.sens); }); input.sens = +(save('sens') || 1); $('sens').value = input.sens;

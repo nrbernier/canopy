@@ -14,6 +14,24 @@ function skin(b) {
 // Where every branch's grid lives in the shared table.
 export function layout(F) { let total = 0; for (const b of F.branches) { b.rMax = Math.max(...b.pts.map(p => p[3])); b.nSide = nSideOf(b.rMax); b.base = total; total += b.nSide * skin(b).length; } return total; }
 
+// The branches as plain numbers, to hand to the workers.
+export function pack(F) {
+  const B = F.branches, n = B.reduce((a, b) => a + b.pts.length, 0), head = new Float64Array(B.length * 9), pts = new Float64Array(n * 4); let o = 0;
+  B.forEach((b, i) => { head.set([b.pts.length, b.tree, b.level, b.mat, b.flex0, b.flex1, b.solid ? 1 : 0, b.loose ? 1 : 0, b.wob || 0], i * 9); for (const p of b.pts) { pts[o++] = p[0]; pts[o++] = p[1]; pts[o++] = p[2]; pts[o++] = p[3]; } });
+  return { head, pts };
+}
+export function unpack({ head, pts }) {
+  const B = []; let o = 0; for (let i = 0; i < head.length / 9; i++) { const h = head.subarray(i * 9, i * 9 + 9), P = []; for (let k = 0; k < h[0]; k++, o += 4) P.push([pts[o], pts[o + 1], pts[o + 2], pts[o + 3]]); B.push({ id: i, pts: P, tree: h[1], level: h[2], mat: h[3], flex0: h[4], flex1: h[5], solid: !!h[6], loose: !!h[7], wob: h[8] }); }
+  return B;
+}
+// Is every strip of bark where its branch is? Returns the first and last branch that are not, or null.
+export function astray(F, pos) {
+  let a = -1, z = -1; F.branches.forEach((b, i) => {
+    const S = skin(b); for (let h = 0; h < S.length; h++) { const p = S[h].p, far = p[3] * 1.8 + .1; for (let j = 0; j < b.nSide; j += b.nSide >> 1 || 1) { const o = (b.base + h * b.nSide + j) * 4; if (!(Math.abs(pos[o] - p[0]) < far && Math.abs(pos[o + 1] - p[1]) < far && Math.abs(pos[o + 2] - p[2]) < far && Math.abs(pos[o + 3] - p[3]) < 1e-3)) { if (a < 0) a = i; z = i; return; } } }
+  });
+  return a < 0 ? null : [a, z + 1];
+}
+
 // Surface points for branches [from, to): the heavy part, run in workers.
 export function sculpt(F, field, from, to, pos, nor, off, tick) {
   const n = [0, 0, 0];
