@@ -17,7 +17,7 @@ async def main():
             page = await browser.new_page(viewport={'width': 800, 'height': 450})
             page.on('pageerror', lambda e: print('PAGE ERROR', str(e)[:600]))
             page.on('console', lambda m: print(m.text, flush=True) if m.type == 'log' and not m.text.startswith('[') else None)
-            await page.goto(f"http://localhost:{os.environ.get('PORT', 8123)}/index.html?q=medium&test=1")
+            await page.goto(f"http://localhost:{os.environ.get('PORT', 8123)}/index.html?q={os.environ.get('DETAIL', 'medium')}&test=1")
             start = time.time()
             while time.time() - start < 300:
                 ready, failed = await page.evaluate('[window.ready, window.failed]')

@@ -5,7 +5,7 @@ import { TWIGS, LEAVES } from './trees.js';
 const { add, mul, mad, norm, cross, rot, sub, len } = v3, TAU = Math.PI * 2;
 
 class Geo {
-  constructor() { this.p = []; this.n = []; this.u = []; this.v = []; this.i = []; this.area = 0; }
+  constructor() { this.p = []; this.n = []; this.u = []; this.v = []; this.i = []; this.j = []; this.k = []; this.area = 0; }
   vert(p, n, u, v, l, piv, ph) { this.p.push(...p); this.n.push(...n); this.u.push(u, v, l); this.v.push(...piv, ph); return this.p.length / 3 - 1; }
   // leaf strip: ns segments long; fold = V along the midrib; curl = droop of the tip
   leaf(base, dir, nor, L, rc, layer, ns, ph, o = {}) {
@@ -20,8 +20,12 @@ class Geo {
   }
   stem(pts, r0, r1, ph, sides = 3) {
     const b = this.p.length / 3; pts.forEach((p, i) => { const d = norm(sub(pts[Math.min(i + 1, pts.length - 1)], pts[Math.max(0, i - 1)])), x = norm(cross(d, [.3, .1, 1])), y = cross(d, x), r = lerp(r0, r1, i / (pts.length - 1)); for (let k = 0; k < sides; k++) { const a = k / sides * TAU, n = add(mul(x, Math.cos(a)), mul(y, Math.sin(a))); this.vert(mad(p, n, r), n, 0, 0, -1, p, ph); } });
-    for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < sides; k++) { const a = b + i * sides + k, c = b + i * sides + (k + 1) % sides; this.i.push(a, a + sides, c, c, a + sides, c + sides); }
+    for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < sides; k++) { const a = b + i * sides + k, c = b + i * sides + (k + 1) % sides; (this.apart ? this.j : this.i).push(a, a + sides, c, c, a + sides, c + sides); }
   }
+  // a winter bud: a slim pointed spindle where the leaf will come
+  bud(p, d, L, w, ph) { d = norm(d); const x = norm(cross(d, [.2, .9, .4])), y = cross(d, x), b = this.p.length / 3; this.vert(p, mul(d, -1), 0, 0, -7, p, ph); for (let k = 0; k < 3; k++) { const a = k / 3 * TAU, n = add(mul(x, Math.cos(a)), mul(y, Math.sin(a))); this.vert(mad(mad(p, d, L * .38), n, w), n, 0, 0, -7, p, ph); } this.vert(mad(p, d, L), d, 0, 0, -7, p, ph); for (let k = 0; k < 3; k++) { const n = (k + 1) % 3; this.k.push(b, b + 1 + n, b + 1 + k, b + 4, b + 1 + k, b + 1 + n); } }
+  // leaves first, then wood, then buds, so that each season can draw just what it has
+  close() { this.parts = [this.i.length, this.j.length, this.k.length]; this.i = this.i.concat(this.j, this.k); return this; }
   needle(p, d, n, L, w, ph, seg = 1, piv = p) {
     const s = mul(norm(cross(d, n)), w * .5), b = this.p.length / 3; let q = p.slice(); d = norm(d); const sd = norm(s);
     for (let i = 0; i <= seg; i++) { const k = i == seg ? .25 : 1; this.vert(mad(q, s, -k), norm(cross(sd, d)), 0, 0, -2, piv, ph); this.vert(mad(q, s, k), norm(cross(sd, d)), 0, 0, -2, piv, ph); q = mad(q, d, L / seg); d = rot(d, sd, -.18); }
@@ -37,12 +41,12 @@ const BROAD = { // L: leaf length relative to the twig; ang: leaf angle; alterna
   linden: { L: .22, n: 6, shoots: 4, ns: 4, ang: .85, tilt: .3, curl: .5 }, hornbeam: { L: .18, n: 8, shoots: 5, ns: 5, ang: .9, tilt: .18, curl: .25 }, hazel: { L: .24, n: 5, shoots: 3, ns: 4, ang: .9, tilt: .25, curl: .45 },
 };
 function broad(name, rects, lod) {
-  const s = BROAD[name], R = rng(17 + TWIGS.indexOf(name)), g = new Geo(), layer = LEAVES.indexOf(name), ns = lod == 0 ? 4 : 1, opt = { flat: lod > 0, curl: s.curl, fold: lod ? 0 : .18, wave: lod ? 0 : .012 };
-  let k = 0; const put = (p, d, up, L) => { const rc = rects[k++ % rects.length], ph = R(); g.leaf(p, d, norm(add(up, [R.g() * s.tilt, R.g() * s.tilt, 0])), L * (ns == 1 ? 1.02 : 1), rc, layer, ns, ph, opt); };
-  const line = (c, n, L, th) => { if (lod == 0) g.stem(c, th, th * .45, R()); let sd = R() < .5 ? 1 : -1; for (let i = 0; i < n; i++) { const t = s.bunch ? lerp(.35, 1, Math.pow((i + .5) / n, .55)) : lerp(.12, .97, (i + .5) / n), a = along(c, Math.min(t, .999)); sd = -sd; const z = [0, 0, 1], side = norm(cross(a.d, z)); const an = s.ang * (1.15 - .5 * t) + R.g() * .18, d = add(mul(a.d, Math.cos(an)), mul(side, Math.sin(an) * sd)); d[2] += R.g() * .22 + (s.hang ? -.35 : .04); put(a.p, d, z, L * R.r(.75, 1.15) * (t < .25 ? .8 : 1)); } const e = along(c, .999); put(e.p, add(e.d, [R.g() * .2, 0, R.g() * .15]), [0, 0, 1], L * .95); };
+  const s = BROAD[name], R = rng(17 + TWIGS.indexOf(name)), g = new Geo(), layer = LEAVES.indexOf(name), ns = lod == 0 ? 4 : 1, budL = { beech: .062, oak: .026, hornbeam: .032 }[name] || .030; g.apart = true; const opt = { flat: lod > 0, curl: s.curl, fold: lod ? 0 : .18, wave: lod ? 0 : .012 };
+  let k = 0; const put = (p, d, up, L) => { const rc = rects[k++ % rects.length], ph = R(); if (!lod) g.bud(p, d, budL, name == 'beech' ? .0062 : .0085, ph); g.leaf(p, d, norm(add(up, [R.g() * s.tilt, R.g() * s.tilt, 0])), L * (ns == 1 ? 1.02 : 1), rc, layer, ns, ph, opt); };
+  const line = (c, n, L, th) => { { const ph = R(); if (lod == 0) g.stem(c, th, th * .45, ph); else g.stem([c[0], c[c.length >> 1], c[c.length - 1]], th * 1.15, th * .7, ph); } let sd = R() < .5 ? 1 : -1; for (let i = 0; i < n; i++) { const t = s.bunch ? lerp(.35, 1, Math.pow((i + .5) / n, .55)) : lerp(.12, .97, (i + .5) / n), a = along(c, Math.min(t, .999)); sd = -sd; const z = [0, 0, 1], side = norm(cross(a.d, z)); const an = s.ang * (1.15 - .5 * t) + R.g() * .18, d = add(mul(a.d, Math.cos(an)), mul(side, Math.sin(an) * sd)); d[2] += R.g() * .22 + (s.hang ? -.35 : .04); put(a.p, d, z, L * R.r(.75, 1.15) * (t < .25 ? .8 : 1)); } const e = along(c, .999); put(e.p, add(e.d, [R.g() * .2, 0, R.g() * .15]), [0, 0, 1], L * .95); };
   const main = curve([0, 0, 0], [0, 1, .03], .78, 6, [R.g() * .2, 0, s.hang ? -.4 : -.12], R); line(main, s.n, s.L, .0085);
   let sd = 1; for (let i = 0; i < s.shoots; i++) { const t = lerp(.12, .72, i / s.shoots + .08), a = along(main, t); sd = -sd; const side = norm(cross(a.d, [0, 0, 1])), c = curve(a.p, add(mul(a.d, .8), mul(side, .72 * sd)), lerp(.46, .24, t) * R.r(.85, 1.1), 4, [0, .3, s.hang ? -.5 : -.12], R); line(c, Math.max(2, Math.round(s.n * .55)), s.L * .92, .0055); }
-  return g;
+  return g.close();
 }
 function conifer(kind, rects, lod) {
   const R = rng(kind == 'pine' ? 5 : 6), g = new Geo();
@@ -98,7 +102,11 @@ export function floorGeometry(rects) {
   const grass = new Geo(); for (let i = 0; i < 7; i++) { const a = i * 2.4 + R.g() * .3, t = R.r(.12, .5), d = [Math.cos(a) * t, 1, Math.sin(a) * t]; grass.leaf([Math.cos(a) * .07, 0, Math.sin(a) * .07], d, [Math.cos(a), -.3, Math.sin(a)], R.r(.55, 1.1), rects.grass[i % rects.grass.length], LEAVES.indexOf('grass'), 4, R(), { flat: true, fold: 0, curl: R.r(.4, 1.5), wide: 1.1 }); }
   const sorrel = new Geo(); for (let k = 0; k < 4; k++) { const a = k * 1.7 + .4, r = k ? .75 : 0, b = [Math.cos(a) * r, 0, Math.sin(a) * r], h = R.r(.7, 1.15), top = [b[0] + R.g() * .12, h, b[2] + R.g() * .12]; sorrel.stem([b, [b[0], h * .5, b[2]], top], .016, .012, R()); for (let i = 0; i < 3; i++) { const z = a + i * TAU / 3; sorrel.leaf(top, [Math.cos(z), .28, Math.sin(z)], [-Math.cos(z) * .3, 1, -Math.sin(z) * .3], .5, rects.sorrel[i % 2], LEAVES.indexOf('linden'), 2, R(), { fold: .3, curl: .9, wide: 1.25 }); } }
   const tuft = new Geo(); for (let i = 0; i < 6; i++) { const a = i * 2.4, o = [Math.cos(a), 0, Math.sin(a)], w = .13, b = tuft.p.length / 3, s = [-o[2], 0, o[0]]; tuft.vert([o[0] * .25 - s[0] * w, -.1, o[2] * .25 - s[2] * w], [0, 1, 0], 0, 0, -3, [0, 0, 0], 0); tuft.vert([o[0] * .25 + s[0] * w, -.1, o[2] * .25 + s[2] * w], [0, 1, 0], 1, 0, -3, [0, 0, 0], 0); tuft.vert([o[0] * .85, 1, o[2] * .85], norm([o[0], 1.2, o[2]]), .5, 1, -3, [0, 0, 0], 0); tuft.i.push(b, b + 1, b + 2); }
-  return { leaf, grass, sorrel, tuft };
+  // wood anemones: a thin stalk, three cut leaves in a whorl and one white star of six
+  const anemone = new Geo(); if (rects.maple) for (let k = 0; k < 2; k++) { const a = k * 2.2 + .7, r = k ? .55 : 0, b = [Math.cos(a) * r, 0, Math.sin(a) * r], h = R.r(.72, 1.05), w = [b[0] + R.g() * .05, h * .62, b[2] + R.g() * .05], top = [w[0] + R.g() * .06, h, w[2] + R.g() * .06], face = norm([R.g() * .45, 1, R.g() * .45]); anemone.stem([b, w, top], .013, .009, R());
+    for (let i = 0; i < 3; i++) { const z = a + i * TAU / 3 + R.g() * .15; anemone.leaf(w, [Math.cos(z), .10, Math.sin(z)], [-Math.cos(z) * .1, 1, -Math.sin(z) * .1], .40, rects.maple[i % rects.maple.length], LEAVES.indexOf('maple'), 2, R(), { fold: .12, curl: .55, wide: .9 }); }
+    const X = norm(cross(face, [.3, .1, 1])), Y = cross(face, X); for (let i = 0; i < 6; i++) { const z = i * TAU / 6 + (i % 2) * .08, o = norm(add(add(mul(X, Math.cos(z)), mul(Y, Math.sin(z))), mul(face, .28))), sd = norm(cross(face, o)), n = norm(cross(o, sd)), q = anemone.p.length / 3; for (const [t, x] of [[0, .3], [.55, 1], [1, .22]]) for (const e of [-1, 1]) anemone.vert(add(mad(top, o, .16 * t), mul(sd, e * x * .048)), n[1] < 0 ? mul(n, -1) : n, e, t, -5, top, .5); anemone.i.push(q, q + 1, q + 2, q + 1, q + 3, q + 2, q + 2, q + 3, q + 4, q + 3, q + 5, q + 4); } }
+  return { leaf, grass, sorrel, tuft, anemone };
 }
 export const sprayForCard = (rects) => conifer('spruce', rects.fir, 2);
 export function twigGeometry(rects) {

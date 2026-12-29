@@ -123,7 +123,7 @@ export class Paws {
   show(on) { this.on = on; for (const a of this.arms) a.mesh.visible = on; this.chest.visible = on; }
   // How far what you see stands out from the surface that is climbed: a paw rests on the ridges of bark, not in the cracks.
   bark(b, r) { const m = this.R.u.uMat.value[this.F.branches[b].mat], c = TAU * r, lv = clamp(Math.log2(c / m.x), 0, 6); return .25 * m.y * c / Math.pow(2, Math.round(lv)) + .002 * Math.min(1, r * 9); }
-  lump(p) { return (this.R.noiseAt(p[0] * 2.7, p[1] * 2.7, p[2] * 2.7, 1) - .5) * .05; }
+  lump(p) { return (this.R.noiseAt(p[0] * 2.7, p[1] * 2.7, p[2] * 2.7, 1) - .5) * .05 * (1 - .65 * this.R.u.uSnow.value); }
   relief(p) { const n = this.f.near; return n.branch >= 0 ? this.bark(n.branch, n.r) : this.lump(p); }
   ground(p, k = 4) { const n = [0, 0, 0]; for (let i = 0; i < k; i++) { const s = this.f.sd(...p); this.f.grad(...p, .006, n); p = mad(p, n, -clamp(s, -.05, .05)); } this.f.sd(...p); return { p: mad(p, n, this.relief(p)), n }; }
   // A foothold is given up when the shoulder has moved too far from it, or the body has turned over it.

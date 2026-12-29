@@ -132,6 +132,10 @@ export class Birds {
     this.b[0].first = true; this.ready = false;
   }
 
+  // Another hour or season: they have moved on meanwhile. At night they roost out of sight; bare twigs hide them less.
+  season(M) {
+    const Y = M.year, s = M.light.sunHeight; this.night = s < -7; this.mesh.visible = !this.night; this.grounded = s < 6; this.thick = this.R.kinds.map(k => { const l = Y.leaf[k.name]; return l ? .10 + .9 * l.keep * l.size : k.name == 'fern' ? Y.fern.size * Y.fern.keep : 1; }); this.ready = false; this.alone = 0; for (const b of this.b) b.sight = -99;
+  }
   // ---- places to go: slim, fairly level branches to stand on, trunks to cling to, both sorted into squares of the map
   places(F) {
     const seats = this.seats = new Map(), trunks = this.trunks = new Map(), key = (p) => Math.floor(p[0] / CELL) + ',' + Math.floor(p[2] / CELL), put = (M, p, v) => { const k = key(p); if (!M.has(k)) M.set(k, []); M.get(k).push(v); };
@@ -155,7 +159,7 @@ export class Birds {
   // forest floor, where clover, sedge and curled leaves stand higher than a bird.
   veil(a, b) {
     const D = sub(b, a), l = len(D), d = mul(D, 1 / l), T = this.R.tw, k = this.R.clumps; if (this.f.ray(a, d, l - .3, .15) >= 0) return 99; let n = 0; for (let k = 4; k < 20; k++) { const p = mad(a, D, k / 20); if (p[1] - this.f.ground(p[0], p[2]) < .10) n += .5; }
-    for (const c of k) { const x = c.c[0] - a[0], y = c.c[1] - a[1], z = c.c[2] - a[2], t = clamp(x * d[0] + y * d[1] + z * d[2], 0, l); if (Math.hypot(x - d[0] * t, y - d[1] * t, z - d[2] * t) > c.R) continue; for (let i = c.s; i < c.s + c.n; i++) { const o = i * 12, r = T[o + 3] * .42, X = T[o] - a[0], Y = T[o + 1] - a[1], Z = T[o + 2] - a[2], u = X * d[0] + Y * d[1] + Z * d[2]; if (u > -r && u < l && Math.hypot(X - d[0] * u, Y - d[1] * u, Z - d[2] * u) < r) n++; } }
+    for (const c of k) { const x = c.c[0] - a[0], y = c.c[1] - a[1], z = c.c[2] - a[2], t = clamp(x * d[0] + y * d[1] + z * d[2], 0, l); if (Math.hypot(x - d[0] * t, y - d[1] * t, z - d[2] * t) > c.R) continue; for (let i = c.s; i < c.s + c.n; i++) { const o = i * 12, r = T[o + 3] * .42, X = T[o] - a[0], Y = T[o + 1] - a[1], Z = T[o + 2] - a[2], u = X * d[0] + Y * d[1] + Z * d[2]; if (u > -r && u < l && Math.hypot(X - d[0] * u, Y - d[1] * u, Z - d[2] * u) < r) n += this.thick ? this.thick[c.kind] : 1; } }
     return n;
   }
   // The first robin sits where it will be seen: a few steps ahead, in the open, in the sun if there is any.
@@ -179,7 +183,7 @@ export class Birds {
     if (best && this.leave(best, P, 'show')) { this.lately = best; best.guest = true; this.alone = -4; } else this.alone -= 1.2;   // no way through just now: try again shortly, with another
   }
   // Is there a bird to look at, somewhere near the middle of the view?
-  watched(V) { return this.b.some(b => { if (!(this.time - b.sight < 2.6) || b.st != 'perch') return false; const D = sub(b.c, V.p); return dot(D, V.f) > len(D) * .93; }); }
+  watched(V) { return !this.night && this.b.some(b => { if (!(this.time - b.sight < 2.6) || b.st != 'perch') return false; const D = sub(b.c, V.p); return dot(D, V.f) > len(D) * .93; }); }
   // Choose somewhere to go and a way of getting there. Fleeing, that is away from the squirrel; otherwise it stays in the
   // squirrel's surroundings, but never within the distance at which it would be uneasy.
   pick(b, P, mode) {
@@ -236,11 +240,11 @@ export class Birds {
 
   // ---- every frame ------------------------------------------------------------------------------------------------
   update(dt, P, time, sway) {
-    const e = this.eye = P.eye, r = this.rnd; this.time = time; this.now = this.S.ctx?.currentTime || 0;
-    if (!this.ready) { this.ready = true; for (const b of this.b) { if (b.K.kite) continue; b.c = e; b.v = [0, 0, 1]; b.st = 'none'; let s = null; for (let i = 0; i < 80 && !s; i++) { const [r0, r1] = b.K.near; s = b.K.cling ? this.onTrunk(this.near(this.trunks, e, r0, r1)) : this.onBranch(this.near(this.seats, e, r0, r1)); if (s && len(sub(s.p, e)) < b.K.flee * ALERT + .4) s = null; } if (b.first) s = this.debut(P) || s; b.to = s; b.p = s.p; b.c = mad(s.p, s.cling ? s.n : UP, this.stand(b, s) * b.scale); b.dist = len(sub(b.c, e)); this.settle(b); b.t = 2 + r() * 4; b.dip = 0; b.shuffle = 0; b.lean = b.K.lean; if (b.first) { b.stay = 45; if (s.ground) b.face = s.d; } } this.bind(); }
+    if (this.night) return; const e = this.eye = P.eye, r = this.rnd; this.time = time; this.now = this.S.ctx?.currentTime || 0;
+    if (!this.ready) { this.ready = true; for (const b of this.b) { if (b.K.kite) continue; b.c = e; b.v = [0, 0, 1]; b.st = 'none'; let s = null; for (let i = 0; i < 600 && !s; i++) { const [r0, q] = b.K.near, r1 = q * (1 + (i / 80 | 0) * .7); s = b.K.cling ? this.onTrunk(this.near(this.trunks, e, r0, r1)) : this.onBranch(this.near(this.seats, e, r0, r1)); if (s && len(sub(s.p, e)) < b.K.flee * ALERT + .4) s = null; } if (b.first) s = this.debut(P) || s; for (const L of this.seats.values()) { if (s) break; s = this.onBranch(L[0]); } b.to = s; b.p = s.p; b.c = mad(s.p, s.cling ? s.n : UP, this.stand(b, s) * b.scale); b.dist = len(sub(b.c, e)); this.settle(b); b.t = 2 + r() * 4; b.dip = 0; b.shuffle = 0; b.lean = b.K.lean; if (b.first) { b.stay = 45; if (s.ground) b.face = s.d; } } this.bind(); }
     const goal = P.goal ? P.goal.p : null;
     for (const b of this.b) {
-      b.t += dt; if (b.K.kite) { this.soar(b, dt, time); continue; }
+      b.t += dt; if (b.K.kite) { this.soar(b, dt, time); if (this.grounded) this.at.iPos.array[b.i * 4 + 3] = 0; continue; }
       const d = len(sub(b.c, e)); b.close += (clamp((b.dist - d) / dt, -9, 18) - b.close) * ease(dt, 14); b.dist = d; b.wary = Math.max(1, b.wary - dt * .009); if (b.retry > 0) b.retry -= dt;
       if (b.voice) { b.voice.at = b.c; b.singing = b.voice.until > this.now && b.st == 'perch'; b.gape += ((b.singing && b.k != 4 ? .5 + .5 * Math.sin(time * 23) : 0) - b.gape) * ease(dt, 30); }
       if (b.st == 'perch') this.perched(b, P, dt, sway, goal); if (b.st == 'crouch') this.crouched(b, dt, sway); if (b.st == 'fly') this.flying(b, P, dt);
