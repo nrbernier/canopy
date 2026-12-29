@@ -88,8 +88,9 @@ void main(){
   float w = gl_Position.w, k = clamp((w - .022)*.45, 0., .026); gl_Position.z -= .032*k/max(w - k, .012);   // bark ridges stand higher than the surface that is climbed: the paw lies on them
 }`;
 const FUR_FS = COMMON + '#define NOBODY\n' + LIGHT + /* glsl */`
-in vec3 vP; in vec3 vN; in vec3 vD; in vec3 vB; in vec3 vBN; in vec4 vT; flat in float vL; out vec4 o; uniform float uShells; uniform sampler2D tCoat;
+in vec3 vP; in vec3 vN; in vec3 vD; in vec3 vB; in vec3 vBN; in vec4 vT; flat in float vL; out vec4 o; uniform float uShells, uGone; uniform sampler2D tCoat;
 void main(){
+  if (uGone > 0. && ign(gl_FragCoord.xy + 5.588238*mod(uFrame, 64.)) < uGone) discard;
   float kind = vT.x, fl = vT.y, pale = clamp(vT.z, 0., 1.); vec3 V = uCam - vP; float dist = length(V); V /= dist; vec3 N = normalize(vN), al; float rough = .72, sp = 0., ao = 1., coatK = .5; bool claw = kind > .5 && kind < 1.5;
   if (claw){ if (vL > 0.) discard; al = mix(vec3(.040,.027,.021), vec3(.27,.19,.125), vT.z*vT.z*.85); rough = .27; sp = 1.; }
   else {
@@ -112,9 +113,9 @@ void main(){
 
 export class Paws {
   constructor(R, field, shells, F) {
-    this.R = R; this.f = field; this.F = F; this.on = true; const V = () => new THREE.Vector4(), attr = (g, k, a, n) => g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(a), n));
+    this.R = R; this.f = field; this.F = F; this.on = true; this.gone = { value: 0 }; const V = () => new THREE.Vector4(), attr = (g, k, a, n) => g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(a), n));
     const knuckle = { value: DIGITS.map(D => new THREE.Vector4(D.o[0] * MM, UPPER + FORE + D.o[1] * MM, D.o[2] * MM, D.L * MM)) }, axis = { value: DIGITS.map(D => new THREE.Vector4(...D.ax, D.sp / .29)) };
-    const skin = { value: coat() }, mk = (g, mirror, bones, bend, layers = shells) => { const G = new THREE.InstancedBufferGeometry(); attr(G, 'position', g.p, 3); attr(G, 'normal', g.n, 3); attr(G, 'aW', g.w, 4); attr(G, 'aF', g.f, 4); G.setIndex(g.ix); G.instanceCount = layers; const m = new THREE.Mesh(G, R.mat(FUR_VS, FUR_FS, { side: 2, u: { uBone: { value: bones }, uBend: { value: bend }, uKnuckle: knuckle, uAxis: axis, uShells: { value: layers }, tCoat: skin, uMirror: { value: mirror }} })); m.frustumCulled = false; m.matrixAutoUpdate = false; R.scene.add(m); return m; };
+    const skin = { value: coat() }, mk = (g, mirror, bones, bend, layers = shells) => { const G = new THREE.InstancedBufferGeometry(); attr(G, 'position', g.p, 3); attr(G, 'normal', g.n, 3); attr(G, 'aW', g.w, 4); attr(G, 'aF', g.f, 4); G.setIndex(g.ix); G.instanceCount = layers; const m = new THREE.Mesh(G, R.mat(FUR_VS, FUR_FS, { side: 2, u: { uBone: { value: bones }, uBend: { value: bend }, uKnuckle: knuckle, uAxis: axis, uShells: { value: layers }, tCoat: skin, uGone: this.gone, uMirror: { value: mirror }} })); m.frustumCulled = false; m.matrixAutoUpdate = false; R.scene.add(m); return m; };
     const M = () => [0, 1, 2, 3].map(() => new THREE.Matrix4()), arm = armGeometry(shells > 10);
     this.arms = [-1, 1].map((s) => { const bones = M(), bend = DIGITS.map(() => new THREE.Vector4(0, .3, .3, 0)); return { s, bones, bend, touch: [0, 0, 0, 0], turn: 0, mesh: mk(arm, s, bones, bend), st: 'plant', p: null, n: [0, 1, 0], from: null, t: 0, d: [0, 0, 1] }; });
     this.chestB = M(); this.chest = mk(torsoGeometry(shells > 10), 1, this.chestB, DIGITS.map(V), Math.ceil(shells * .65));
@@ -138,27 +139,29 @@ export class Paws {
     this.ease = 1 - Math.exp(-dt * 26); const low = clamp(.079 + (P.raise || 0) - dot(sub(O, foot), N), 0, .018) * (P.air ? 0 : 1); this.low = lerp(this.low || 0, low, 1 - Math.exp(-dt * 30)); const C = mad(O, N, this.low * .4), toB = (v) => [dot(v, S), dot(v, F), dot(v, N)], fromB = (b) => add(add(mul(S, b[0]), mul(F, b[1])), mul(N, b[2]));   // to and from the body's own axes
     // A paw is only set down anew when the body has gone somewhere since it was planted. If the best foothold there is lies out of reach, trying again would not help.
     const away = (a, far) => { const h = a.home; return !h || len(sub(toB(sub(a.p, O)), h)) > far || dot(h.N, N) < .97 || dot(h.F, F) < .85; }, settle = (a) => { a.home = toB(sub(a.p, O)); a.home.N = N.slice(); a.home.F = F.slice(); };
+    // On slender wood each paw keeps to the branch the body is on, however near another one is, and to the side it can lie on; it rather takes a shorter step.
+    const thin = P.branch >= 0 && P.r < .034, hold = (q, n) => { const g = this.ground(q, n); if (!thin) return g; for (const k of [1, .7, .4]) { const h = k == 1 ? g : this.ground(mix(foot, q, k), n); if (this.f.near.branch == P.branch && dot(h.n, N) > .15) return h; } return this.ground(mad(foot, F, .015), n); };
     this.arms.forEach((a, i) => {
-      const sh = add(mad(mad(C, N, JOINT[2] / 1e3), F, JOINT[1] / 1e3), mul(S, a.s * JOINT[0] / 1e3)), rest = (ahead) => mad(mad(foot, vel, ahead), S, a.s * spots[1]);
+      const sh = add(mad(mad(C, N, JOINT[2] / 1e3), F, JOINT[1] / 1e3), mul(S, a.s * JOINT[0] / 1e3)), rest = (ahead) => mad(mad(foot, vel, ahead), S, a.s * Math.min(spots[1], thin ? P.r * .8 + .002 : 1));
       if (a.wb && a.w && a.st != 'plant') { a.w = add(O, fromB(a.wb)); a.wn = fromB(a.nb); a.wd = fromB(a.db); }   // a lifted paw turns with the body
-      const hold = () => a.wb ? a.wb.slice() : toB(sub(a.w || a.p || rest(.027), O)), reset = () => { a.st = 'step'; a.t = 0; a.from2 = hold(); }, stepTo = (goal, T, lift) => { a.t += dt / T; const g = this.ground(goal, 3), t = Math.min(1, a.t); tp = mad(mix(add(O, fromB(a.from2)), g.p, smooth(0, 1, t)), N, lift * Math.sin(t * Math.PI)); a.d = moving ? aim : F; B = [.25 * Math.sin(t * Math.PI), .3, .3, .05]; if (t >= 1) { a.st = 'plant'; a.p = g.p; a.n = g.n; settle(a); } };
+      const held = () => a.wb ? a.wb.slice() : toB(sub(a.w || a.p || rest(.027), O)), reset = () => { a.st = 'step'; a.t = 0; a.from2 = held(); }, stepTo = (goal, T, lift) => { a.t += dt / T; const g = hold(goal, 3), t = Math.min(1, a.t); tp = mad(mix(add(O, fromB(a.from2)), g.p, smooth(0, 1, t)), N, lift * Math.sin(t * Math.PI)); a.d = moving ? aim : F; B = [.25 * Math.sin(t * Math.PI), .3, .3, .05]; if (t >= 1) { a.st = 'plant'; a.p = g.p; a.n = g.n; settle(a); } };
       let tp, tn = N, td = F, tilt = .20, B = null;   // where the pads go, the surface there, the way the digits point, how far the heel is raised, and the bend of the digits when they touch nothing
       if (P.swim) { // dog paddle: reach forward near the surface, pull down and back
         const c = (P.stroke + i * .5) * TAU, r = Math.cos(c), l = Math.sin(c); tp = mad(mad(mad(sh, F, .040 + .017 * r), N, -.034 + (l > 0 ? .007 : .016) * l), S, a.s * .004); a.st = 'air'; a.p = null; td = norm(mad(F, N, -.35 - .3 * l)); tn = norm(sub(N, mul(td, dot(N, td)))); tilt = .05; B = [-.1, .15, .12, .2];
       } else if (P.air) { // stretched out toward the landing, digits spread
         const go = P.goal ? norm(sub(P.goal.p, O)) : norm(P.v), near = P.goal ? smooth(.55, .12, len(sub(P.goal.p, O))) : 0, k = smooth(0, .16, P.airT), dir = norm(add(mix(F, go, .35), mul(N, -.10 + .10 * near))); tp = mad(mad(sh, dir, lerp(.045, LIMB + SLIDE + .004, k)), S, a.s * -.002 * k); a.st = 'air'; a.p = null; td = norm(mix(dir, N, .20)); tn = norm(sub(N, mul(td, dot(N, td)))); tilt = lerp(.2, -.12, near); B = [lerp(.1, -.34, k), lerp(.35, .20, k), .22, lerp(.1, .24 + .1 * near, k)];
       } else {
-        if (a.st == 'air') { const g = this.ground(rest(spots[0] * .9)); a.st = 'plant'; a.p = g.p; a.n = g.n; a.t = 0; a.d = F; a.soft = .10; settle(a); }
-        if (!a.p) { const g = this.ground(rest(.027)); a.p = g.p; a.n = g.n; a.d = F; a.st = 'plant'; settle(a); }
+        if (a.st == 'air') { const g = hold(rest(spots[0] * .9)); a.st = 'plant'; a.p = g.p; a.n = g.n; a.t = 0; a.d = F; a.soft = .10; settle(a); }
+        if (!a.p) { const g = hold(rest(.027)); a.p = g.p; a.n = g.n; a.d = F; a.st = 'plant'; settle(a); }
         if (moving) {
           let f = G.phi - (i ? offs : 0); f -= Math.floor(f);
           if (f < stance) {
-            if (a.st == 'swing' && !a.skip) { const g = this.ground(rest(spots[0])); if (a.w && len(sub(a.w, g.p)) > .034) reset(); else { a.st = 'plant'; a.p = g.p; a.n = g.n; a.d = aim; settle(a); } }
+            if (a.st == 'swing' && !a.skip) { const g = hold(rest(spots[0])); if (a.w && len(sub(a.w, g.p)) > .034) reset(); else { a.st = 'plant'; a.p = g.p; a.n = g.n; a.d = aim; settle(a); } }
             if (a.st == 'plant' && away(a, .012) && this.lost(a, sh, S, F, N, C)) { if (f > stance * .5) { a.st = 'swing'; a.skip = true; a.from = null; } else reset(); }
           } else { a.skip = false; if (a.st != 'step') a.st = 'swing'; }
           if (a.st == 'step') stepTo(rest(spots[0] * .8), .06, .010);
-          if (a.st == 'swing') { const u = clamp((f - stance) / (1 - stance), 0, 1), lift = G.mode == 'climb' ? .017 : .011; if (!a.from || a.st0 != 'swing') a.from = hold();
-            const g = this.ground(rest(spots[0] + (1 - u) * .012), 2), bound = G.mode == 'bound', ext = add(mad(mad(sh, vel, bound ? .088 : .078), N, bound ? -.001 : -.018), mul(S, a.s * -.001)), tuck = add(mad(mad(sh, vel, .018), N, -.038), mul(S, a.s * -.001)), A = add(O, fromB(a.from));
+          if (a.st == 'swing') { const u = clamp((f - stance) / (1 - stance), 0, 1), lift = G.mode == 'climb' ? .017 : .011; if (!a.from || a.st0 != 'swing') a.from = held();
+            const g = hold(rest(spots[0] + (1 - u) * .012), 2), bound = G.mode == 'bound', ext = add(mad(mad(sh, vel, bound ? .088 : .078), N, bound ? -.001 : -.018), mul(S, a.s * -.001)), tuck = add(mad(mad(sh, vel, .018), N, -.038), mul(S, a.s * -.001)), A = add(O, fromB(a.from));
             const e = u < .42 ? mix(A, tuck, smooth(0, .42, u)) : mix(tuck, ext, smooth(.42, .82, u)); tp = mix(e, mad(g.p, g.n, .003), smooth(.74, 1, u)); if (!bound) tp = mad(mix(A, g.p, smooth(0, 1, u)), N, lift * Math.sin(u * Math.PI)); const lead = smooth(.4, .85, u); td = norm(mad(mix(norm(mad(N, aim, .3)), aim, .5 + .5 * lead), N, u < .45 ? -.7 : .16 * (1 - smooth(.85, 1, u)))); const nn = mix(N, aim, u < .45 ? .35 : -.12); tn = norm(sub(nn, mul(td, dot(nn, td)))); B = u < .45 ? [.42, .62, .40, -.06] : [lerp(.3, -.30, lead), lerp(.5, .24, lead), .22, .24 * lead]; if (u > .97) a.p = null; else if (!a.p) a.p = tp; }
         } else { // standing: shuffle a paw when the body has turned or shifted away from it
           a.from = null; const g0 = rest(.027 + (i ? .005 : -.001)); if (a.st == 'swing') { reset(); a.t = .4; }
@@ -175,6 +178,8 @@ export class Paws {
       if (!B) for (let k = 0; k < 2; k++) { const d = a.turn = (a.turn + 1) & 3, q = this.tip(a, d), err = this.f.sd(...q) - this.relief(q) - .0008; a.touch[d] = clamp(a.touch[d] + clamp(err / .0125, -.3, .3) * .8, -.75, .8); }
       a.bend.forEach((b, k) => { const q = 1 - Math.exp(-dt * 26), c = B || [a.touch[k], grip * (k == 0 || k == 3 ? 1.1 : 1), grip * 1.15, lerp(.10, .22, steep)]; b.set(lerp(b.x, c[0], q), lerp(b.y, c[1], q), lerp(b.z, c[2], q), lerp(b.w, c[3], q)); if (B) a.touch[k] = b.x; });
     });
+    // Looking back or far down past itself, the animal would see its own breast from inside its head: there the body dissolves from the picture. Its shadow stays.
+    { const flat = smooth(.45, .8, N[1]), L = P.view.f, f = dot(L, F), n = dot(L, N), past = smooth(.15, -.12, f), below = Math.acos(clamp(-.60 * f - .80 * n, -1, 1)), back = Math.acos(clamp(-.93 * f - .36 * n, -1, 1)), g = this.gone.value = Math.max(smooth(lerp(1.28, .98, flat), lerp(1.12, .84, flat), below), smooth(lerp(1.42, 1.9, past), lerp(1.28, 1.7, past), back)); for (const m of [this.chest, ...this.arms.map(a => a.mesh)]) m.visible = this.on && g < 1; }
     const c = this.chestB[0]; c.set(S[0], F[0], N[0], C[0], S[1], F[1], N[1], C[1], S[2], F[2], N[2], C[2], 0, 0, 0, 1); 
     // silhouette for our own shadow: head, ears, body, and a tail that lags behind
     const base = mad(mad(foot, N, .035 + G.arc * .6), F, -.105); this.tl ??= N.slice(); this.tl = norm(mix(this.tl, norm(add(mul(N, P.air ? .25 : .9), mul(dir, P.air ? -1.2 : -.55 * Math.min(1, P.speed / 2)))), 1 - Math.exp(-dt * 5))); const T = this.tl, B = this.body, set = (i, p, r) => B[i].set(p[0], p[1], p[2], r); set(0, mad(O, F, -.012), .0165); set(1, add(mad(mad(O, F, -.02), N, .0205), mul(S, .0095)), .0058); set(2, add(mad(mad(O, F, -.02), N, .0205), mul(S, -.0095)), .0058); set(3, add(mad(mad(O, F, -.022), N, .031), mul(S, .0115)), .0032); set(4, add(mad(mad(O, F, -.022), N, .031), mul(S, -.0115)), .0032); set(5, mad(mad(O, F, -.05), N, -.042), .025); set(6, base, .029); set(7, add(base, add(mul(T, .035), mul(F, -.028))), .019); set(8, add(base, add(mul(T, .075), mul(F, -.036))), .022); set(9, add(base, add(mul(T, .115), mul(F, -.026))), .022); set(10, add(base, add(mul(T, .145), mul(F, -.004))), .015);

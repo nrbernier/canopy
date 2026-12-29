@@ -36,10 +36,13 @@ export class Player {
   steer(dt, inp, go) {
     this.look(); const L = Math.max(smooth(.5, .95, this.off()), smooth(.5, .85, this.n[1])), turn = (ax, a) => { this.d = norm(rot(this.d, ax, a)); this.top = norm(rot(this.top, ax, a)); };
     if (inp.yaw) turn(norm(mix(this.top, UP, L)), -inp.yaw);
-    if (inp.pitch) { // not into the chest, and not over backwards
-      const ax = norm(cross(this.d, this.top)), d = rot(this.d, ax, inp.pitch), u = rot(this.top, ax, inp.pitch), a = dot(d, this.n), b = dot(this.d, this.n); if (!(a < -.988 && a < b) && !(u[1] < -.2 && u[1] < this.top[1])) turn(ax, inp.pitch); }
-    const h = this.heading(), F = this.fwd, off = Math.atan2(dot(cross(F, h), this.n), dot(F, h)), up = dot(this.d, this.n), max = lerp(1.6, .45, smooth(.08, -.5, up));
-    let w = 0; if (go) { w = off * (1 - Math.exp(-dt * 14)); this.turning = false; } else { if (Math.abs(off) > max) this.turning = true; else if (Math.abs(off) < .2) this.turning = false; if (this.turning) w = clamp(off * (1 - Math.exp(-dt * 5)), -3.2 * dt, 3.2 * dt); const over = Math.abs(off) - max * 1.1; if (over > Math.abs(w)) w = Math.sign(off) * over; }
+    if (inp.pitch) { // not over backwards
+      const ax = norm(cross(this.d, this.top)), d = rot(this.d, ax, inp.pitch), u = rot(this.top, ax, inp.pitch), up0 = this.top[1]; if (!(u[1] < -.2 && u[1] < up0)) turn(ax, inp.pitch); }
+    // On slender wood the body lies along it and stays so, whatever the head does. It faces about only to walk the other way.
+    const F = this.fwd, slim = this.branch >= 0 && this.r < .06 && this.along && !this.air && !this.swim; let h = this.heading();
+    if (slim) { const ax = this.tangent(this.along), s = Math.sign(dot(ax, F)) || 1, t = dot(this.d, ax) * s; h = mul(ax, go && t < -.3 ? -s : s); }
+    const off = Math.atan2(dot(cross(F, h), this.n), dot(F, h)), up = dot(this.d, this.n), max = lerp(1.6, .45, smooth(.08, -.5, up));
+    let w = 0; if (go) { w = off * (1 - Math.exp(-dt * 14)); this.turning = false; } else { const stay = !slim && Math.abs(this.n[1]) < .7; if (stay) this.turning = false; else if (Math.abs(off) > (slim ? .1 : max)) this.turning = true; else if (Math.abs(off) < (slim ? .03 : .2)) this.turning = false; if (this.turning) w = clamp(off * (1 - Math.exp(-dt * 5)), -3.2 * dt, 3.2 * dt); const over = Math.abs(off) - max * 1.1; if (!stay && !slim && over > Math.abs(w)) w = Math.sign(off) * over; }
     if (w) this.fwd = norm(rot(F, this.n, w));
     const c = dot(cross(this.fwd, this.n), cross(this.d, this.top)); if (Math.abs(c) > .25) this.hand = Math.sign(c); if (this.hand < 0) inp = { ...inp, x: -inp.x };   // right is right in the picture, also below a branch
     // going along with the nose in the bark or in the air: the eyes come back to the way ahead
