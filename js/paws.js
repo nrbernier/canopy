@@ -129,29 +129,32 @@ export class Paws {
   // A foothold is given up when the shoulder has moved too far from it, or the body has turned over it.
   lost(a, sh, S, F, N, C) { const w = this.wrist(a.p, a.d, a.n), v = sub(w, C); return len(sub(w, sh)) > LIMB * .985 + SLIDE || dot(v, N) > -.030 || dot(v, S) * a.s < -.012 || dot(v, S) * a.s > .052; }
   update(dt, P) {
-    const G = P.g8, O = P.eye, N = P.n, F = P.fwd, S = norm(cross(F, N)), moving = P.speed > .12 && !P.air, dir = moving ? norm(P.v) : F, va = dot(dir, F), vs = dot(dir, S), vel = add(mul(F, va), mul(S, vs * .35)), aim = norm(add(F, mul(S, vs * .45)));
+    // Branches give way to wind and weight. All that follows is worked out on the wood at rest; at the end everything moves along with the bark.
+    const G = P.g8, W = this.W = P.sway, O = sub(P.eye, P.swayed), N = P.n, F = P.fwd, S = norm(cross(F, N)), moving = G.go && P.speed > .02 && !P.air, dir = moving ? norm(P.v) : F, va = dot(dir, F), vs = dot(dir, S), vel = add(mul(F, va), mul(S, vs * .35)), aim = norm(add(F, mul(S, vs * .45)));
     const foot = mad(O, N, -dot(sub(O, P.p), N));   // the spot right under the eye; at speed the eye trails the feet a little
     if (this.foot && len(sub(foot, this.foot)) > .6) for (const a of this.arms) { a.p = a.w = a.wb = a.from = null; a.st = 'plant'; } this.foot = foot.slice();   // carried elsewhere: start afresh
     const spots = { bound: [.051, .0160], climb: [.052, .0205], walk: [.047, .0085] }[G.mode], offs = G.mode == 'walk' ? .5 : G.mode == 'climb' ? .16 : .07, stance = G.mode == 'walk' ? .56 : G.mode == 'climb' ? .42 : .27, steep = smooth(.75, .3, Math.abs(N[1])), grip = lerp(.24, .52, Math.max(steep, smooth(.05, .012, P.r)));
     // the chest hangs from the head; it is pushed up when the body crouches on landing
     this.ease = 1 - Math.exp(-dt * 26); const low = clamp(.079 + (P.raise || 0) - dot(sub(O, foot), N), 0, .018) * (P.air ? 0 : 1); this.low = lerp(this.low || 0, low, 1 - Math.exp(-dt * 30)); const C = mad(O, N, this.low * .4), toB = (v) => [dot(v, S), dot(v, F), dot(v, N)], fromB = (b) => add(add(mul(S, b[0]), mul(F, b[1])), mul(N, b[2]));   // to and from the body's own axes
+    // A paw is only set down anew when the body has gone somewhere since it was planted. If the best foothold there is lies out of reach, trying again would not help.
+    const away = (a, far) => { const h = a.home; return !h || len(sub(toB(sub(a.p, O)), h)) > far || dot(h.N, N) < .97 || dot(h.F, F) < .85; }, settle = (a) => { a.home = toB(sub(a.p, O)); a.home.N = N.slice(); a.home.F = F.slice(); };
     this.arms.forEach((a, i) => {
       const sh = add(mad(mad(C, N, JOINT[2] / 1e3), F, JOINT[1] / 1e3), mul(S, a.s * JOINT[0] / 1e3)), rest = (ahead) => mad(mad(foot, vel, ahead), S, a.s * spots[1]);
       if (a.wb && a.w && a.st != 'plant') { a.w = add(O, fromB(a.wb)); a.wn = fromB(a.nb); a.wd = fromB(a.db); }   // a lifted paw turns with the body
-      const hold = () => a.wb ? a.wb.slice() : toB(sub(a.w || a.p || rest(.027), O)), reset = () => { a.st = 'step'; a.t = 0; a.from2 = hold(); }, stepTo = (goal, T, lift) => { a.t += dt / T; const g = this.ground(goal, 3), t = Math.min(1, a.t); tp = mad(mix(add(O, fromB(a.from2)), g.p, smooth(0, 1, t)), N, lift * Math.sin(t * Math.PI)); a.d = moving ? aim : F; B = [.25 * Math.sin(t * Math.PI), .3, .3, .05]; if (t >= 1) { a.st = 'plant'; a.p = g.p; a.n = g.n; } };
+      const hold = () => a.wb ? a.wb.slice() : toB(sub(a.w || a.p || rest(.027), O)), reset = () => { a.st = 'step'; a.t = 0; a.from2 = hold(); }, stepTo = (goal, T, lift) => { a.t += dt / T; const g = this.ground(goal, 3), t = Math.min(1, a.t); tp = mad(mix(add(O, fromB(a.from2)), g.p, smooth(0, 1, t)), N, lift * Math.sin(t * Math.PI)); a.d = moving ? aim : F; B = [.25 * Math.sin(t * Math.PI), .3, .3, .05]; if (t >= 1) { a.st = 'plant'; a.p = g.p; a.n = g.n; settle(a); } };
       let tp, tn = N, td = F, tilt = .20, B = null;   // where the pads go, the surface there, the way the digits point, how far the heel is raised, and the bend of the digits when they touch nothing
       if (P.swim) { // dog paddle: reach forward near the surface, pull down and back
         const c = (P.stroke + i * .5) * TAU, r = Math.cos(c), l = Math.sin(c); tp = mad(mad(mad(sh, F, .040 + .017 * r), N, -.034 + (l > 0 ? .007 : .016) * l), S, a.s * .004); a.st = 'air'; a.p = null; td = norm(mad(F, N, -.35 - .3 * l)); tn = norm(sub(N, mul(td, dot(N, td)))); tilt = .05; B = [-.1, .15, .12, .2];
       } else if (P.air) { // stretched out toward the landing, digits spread
         const go = P.goal ? norm(sub(P.goal.p, O)) : norm(P.v), near = P.goal ? smooth(.55, .12, len(sub(P.goal.p, O))) : 0, k = smooth(0, .16, P.airT), dir = norm(add(mix(F, go, .35), mul(N, -.10 + .10 * near))); tp = mad(mad(sh, dir, lerp(.045, LIMB + SLIDE + .004, k)), S, a.s * -.002 * k); a.st = 'air'; a.p = null; td = norm(mix(dir, N, .20)); tn = norm(sub(N, mul(td, dot(N, td)))); tilt = lerp(.2, -.12, near); B = [lerp(.1, -.34, k), lerp(.35, .20, k), .22, lerp(.1, .24 + .1 * near, k)];
       } else {
-        if (a.st == 'air') { const g = this.ground(rest(spots[0] * .9)); a.st = 'plant'; a.p = g.p; a.n = g.n; a.t = 0; a.d = F; a.soft = .10; }
-        if (!a.p) { const g = this.ground(rest(.027)); a.p = g.p; a.n = g.n; a.d = F; a.st = 'plant'; }
+        if (a.st == 'air') { const g = this.ground(rest(spots[0] * .9)); a.st = 'plant'; a.p = g.p; a.n = g.n; a.t = 0; a.d = F; a.soft = .10; settle(a); }
+        if (!a.p) { const g = this.ground(rest(.027)); a.p = g.p; a.n = g.n; a.d = F; a.st = 'plant'; settle(a); }
         if (moving) {
           let f = G.phi - (i ? offs : 0); f -= Math.floor(f);
           if (f < stance) {
-            if (a.st == 'swing' && !a.skip) { const g = this.ground(rest(spots[0])); if (a.w && len(sub(a.w, g.p)) > .034) reset(); else { a.st = 'plant'; a.p = g.p; a.n = g.n; a.d = aim; } }
-            if (a.st == 'plant' && this.lost(a, sh, S, F, N, C)) { if (f > stance * .5) { a.st = 'swing'; a.skip = true; a.from = null; } else reset(); }
+            if (a.st == 'swing' && !a.skip) { const g = this.ground(rest(spots[0])); if (a.w && len(sub(a.w, g.p)) > .034) reset(); else { a.st = 'plant'; a.p = g.p; a.n = g.n; a.d = aim; settle(a); } }
+            if (a.st == 'plant' && away(a, .012) && this.lost(a, sh, S, F, N, C)) { if (f > stance * .5) { a.st = 'swing'; a.skip = true; a.from = null; } else reset(); }
           } else { a.skip = false; if (a.st != 'step') a.st = 'swing'; }
           if (a.st == 'step') stepTo(rest(spots[0] * .8), .06, .010);
           if (a.st == 'swing') { const u = clamp((f - stance) / (1 - stance), 0, 1), lift = G.mode == 'climb' ? .017 : .011; if (!a.from || a.st0 != 'swing') a.from = hold();
@@ -159,7 +162,7 @@ export class Paws {
             const e = u < .42 ? mix(A, tuck, smooth(0, .42, u)) : mix(tuck, ext, smooth(.42, .82, u)); tp = mix(e, mad(g.p, g.n, .003), smooth(.74, 1, u)); if (!bound) tp = mad(mix(A, g.p, smooth(0, 1, u)), N, lift * Math.sin(u * Math.PI)); const lead = smooth(.4, .85, u); td = norm(mad(mix(norm(mad(N, aim, .3)), aim, .5 + .5 * lead), N, u < .45 ? -.7 : .16 * (1 - smooth(.85, 1, u)))); const nn = mix(N, aim, u < .45 ? .35 : -.12); tn = norm(sub(nn, mul(td, dot(nn, td)))); B = u < .45 ? [.42, .62, .40, -.06] : [lerp(.3, -.30, lead), lerp(.5, .24, lead), .22, .24 * lead]; if (u > .97) a.p = null; else if (!a.p) a.p = tp; }
         } else { // standing: shuffle a paw when the body has turned or shifted away from it
           a.from = null; const g0 = rest(.027 + (i ? .005 : -.001)); if (a.st == 'swing') { reset(); a.t = .4; }
-          if (a.st == 'plant' && (len(sub(a.p, g0)) > .017 && this.arms[1 - i].st != 'step' || this.lost(a, sh, S, F, N, C))) reset();
+          if (a.st == 'plant' && (away(a, .024) && this.arms[1 - i].st != 'step' || away(a, .008) && this.lost(a, sh, S, F, N, C))) reset();
           if (a.st == 'step') stepTo(g0, .13, .012);
         }
         if (a.st == 'plant' && a.p) { tp = a.p; tn = a.n; td = norm(sub(a.d, mul(tn, dot(a.d, tn)))); td = norm(mad(td, cross(td, tn), a.s * .13)); tilt = lerp(.16, .30, steep); B = null; }
@@ -175,6 +178,7 @@ export class Paws {
     const c = this.chestB[0]; c.set(S[0], F[0], N[0], C[0], S[1], F[1], N[1], C[1], S[2], F[2], N[2], C[2], 0, 0, 0, 1); 
     // silhouette for our own shadow: head, ears, body, and a tail that lags behind
     const base = mad(mad(foot, N, .035 + G.arc * .6), F, -.105); this.tl ??= N.slice(); this.tl = norm(mix(this.tl, norm(add(mul(N, P.air ? .25 : .9), mul(dir, P.air ? -1.2 : -.55 * Math.min(1, P.speed / 2)))), 1 - Math.exp(-dt * 5))); const T = this.tl, B = this.body, set = (i, p, r) => B[i].set(p[0], p[1], p[2], r); set(0, mad(O, F, -.012), .0165); set(1, add(mad(mad(O, F, -.02), N, .0205), mul(S, .0095)), .0058); set(2, add(mad(mad(O, F, -.02), N, .0205), mul(S, -.0095)), .0058); set(3, add(mad(mad(O, F, -.022), N, .031), mul(S, .0115)), .0032); set(4, add(mad(mad(O, F, -.022), N, .031), mul(S, -.0115)), .0032); set(5, mad(mad(O, F, -.05), N, -.042), .025); set(6, base, .029); set(7, add(base, add(mul(T, .035), mul(F, -.028))), .019); set(8, add(base, add(mul(T, .075), mul(F, -.036))), .022); set(9, add(base, add(mul(T, .115), mul(F, -.026))), .022); set(10, add(base, add(mul(T, .145), mul(F, -.004))), .015);
+    const go = (m) => { const e = m.elements; e[12] += W[0]; e[13] += W[1]; e[14] += W[2]; }; for (const a of this.arms) { a.bones.forEach(go); for (const k of ['sh', 'el', 'wr']) a[k] = add(a[k], W); } go(c); for (const v of [...B, ...this.sleeve]) { v.x += W[0]; v.y += W[1]; v.z += W[2]; }
   }
   // Where the tip of a digit is, with its present bend: the same joints as in the shader.
   tip(a, i) {

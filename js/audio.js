@@ -1,5 +1,5 @@
 // All sound is synthesised: wind in the leaves, claws on bark, and a handful of birds placed in real trees.
-import { clamp, lerp, rng } from './math.js';
+import { clamp, lerp, smooth, rng } from './math.js';
 import { choir } from './almanac.js';
 import { WATER } from './field.js';
 const R = rng((Date.now() & 0xffff) + 1);
@@ -25,14 +25,25 @@ export class Sound {
   // Who is heard at this hour of this day, how the wind sounds in what leaves there are, and what is underfoot.
   season(M) {
     this.M = M; if (!M) return; this.who = choir(M.day, M.hour, M.light.sunHeight); this.crown = lerp(.28, 1, clamp(M.year.leafy * 1.2, 0, 1)); this.snow = M.year.snow; this.crisp = 1 + .5 * M.year.gold; const c = this.ctx; if (!c) return;
-    for (const b of this.birds) b.next = c.currentTime + R.r(.6, b.b * .6) / clamp(this.who[b.k], .35, 2); this.insects('cricket', this.who.cricket * .028); this.insects('bush', this.who.bush * .022);
+    for (const b of this.birds) b.next = c.currentTime + R.r(.6, b.b * .6) / clamp(this.who[b.k], .35, 2); this.insects('cricket', this.who.cricket * .028); this.insects('bush', this.who.bush * .022); if (M.weather) this.hour(M);
+  }
+  // The same as time flows, without starting anyone's song afresh.
+  hour(M) {
+    this.M = M; const W = M.weather; this.who = choir(M.day, M.hour, M.light.sunHeight); this.calm = 1 - Math.max(.85 * W.rain, .55 * W.flakes, .35 * W.veil); if (!this.ctx) return; this.insects('cricket', this.who.cricket * .028 * (1 - W.rain)); this.insects('bush', this.who.bush * .022 * (1 - W.rain));
+    this.insects('hiss', .085 * W.rain * lerp(.6, 1, this.crown ?? 1)); this.insects('patter', .44 * W.rain); this.insects('drips', .36 * W.wet * (.35 + .65 * (1 - W.rain)) * smooth(.12, .5, W.wet)); this.hushed = 1 - .45 * W.flakes;
+  }
+  // Rain is three sounds: the hiss of the whole crown, single drops on leaves close by, and heavier drips that go on long after.
+  shower(k, n, sr, l, q) {
+    if (k == 'hiss') { let a = [0, 0], b = [0, 0]; for (let s = 0; s < n; s++) for (let c = 0; c < 2; c++) { const w = Math.random() * 2 - 1; a[c] += (w - a[c]) * .62; b[c] += (a[c] - b[c]) * .10; (c ? q : l)[s] = (a[c] - b[c]) * .55; } const x = sr * .5 | 0; for (const d of [l, q]) for (let i = 0; i < x; i++) { const f = i / x; d[i] = d[i] * Math.sqrt(f) + d[n - x + i] * Math.sqrt(1 - f); } return (n - x) / sr; }
+    const N = k == 'patter' ? 1500 : 46; for (let i = 0; i < N; i++) { const s0 = R() * n | 0, pan = R(), far = Math.pow(R(), 5), f = k == 'patter' ? R.r(1500, 6200) : R.r(620, 1500), tau = (k == 'patter' ? R.r(.0012, .0045) : R.r(.012, .03)) * sr, a = k == 'patter' ? .03 + .5 * far : .12 + .5 * far, m = tau * 6 | 0, w = 6.2832 * f / sr; let y = 0; for (let s = 0; s < m; s++) { y += ((Math.random() * 2 - 1) - y) * .6; const v = a * Math.exp(-s / tau) * (k == 'patter' ? .55 * y + .45 * Math.sin(w * s) : .15 * y * Math.exp(-s / tau * 4) + Math.sin(w * s * (1 + .12 * s / m))), o = (s0 + s) % n; l[o] += v * (1 - pan); q[o] += v * pan; } }
+    return 0;
   }
   // Crickets are a texture rather than voices. Wood crickets purr softly from the litter, a dozen at once; great green bush-crickets
   // rasp from the crowns on warm nights. Each is a few seconds of sound made when first needed, then looped.
   insects(k, vol) {
-    const c = this.ctx, sr = c.sampleRate; this.loops ??= {}; let L = this.loops[k]; if (!L) { if (vol < .001) return; const T = 7, n = sr * T | 0, B = c.createBuffer(2, n, sr), l = B.getChannelData(0), q = B.getChannelData(1);
-      for (let i = 0; i < (k == 'cricket' ? 11 : 3); i++) { const f = k == 'cricket' ? R.r(3700, 4700) : 0, hz = k == 'cricket' ? R.r(31, 42) : R.r(9, 11.5), pan = R.r(.12, .88), a = R.r(.25, 1); let t = R.r(0, .6), y = 0, y2 = 0; while (t < T - .3) { const on = k == 'cricket' ? R.r(.5, 1.7) : R.r(1.5, 4), e = Math.min(T - .1, t + on), s0 = t * sr | 0, s1 = e * sr | 0; for (let s = s0; s < s1; s++) { const u = s / sr, p = (u * hz) % 1, w = Math.min(1, (u - t) * 9, (e - u) * 14); let v; if (k == 'cricket') v = Math.sin(u * f * 6.2832) * Math.pow(Math.max(0, Math.sin(p * Math.PI)), 3); else { const z = Math.random() * 2 - 1; y += (z - y) * .55; y2 += (y - y2) * .55; v = (z - y2) * (p < .32 ? Math.sin(p / .32 * Math.PI) : p > .42 && p < .8 ? .8 * Math.sin((p - .42) / .38 * Math.PI) : 0); } v *= w * a; l[s] += v * (1 - pan); q[s] += v * pan; } t = e + (k == 'cricket' ? R.r(.2, 1.1) : R.r(.3, 1.6)); } }
-      const s = c.createBufferSource(), g = c.createGain(); s.buffer = B; s.loop = true; g.gain.value = 0; s.connect(g).connect(this.out); s.start(0, R() * T); L = this.loops[k] = { g, s }; }
+    const c = this.ctx, sr = c.sampleRate; this.loops ??= {}; let L = this.loops[k]; if (!L) { if (vol < .001) return; const T = 7, wet = k == 'hiss' || k == 'patter' || k == 'drips', n = sr * T | 0, B = c.createBuffer(2, n, sr), l = B.getChannelData(0), q = B.getChannelData(1);
+      const end = wet ? this.shower(k, n, sr, l, q) : 0; for (let i = 0; i < (wet ? 0 : k == 'cricket' ? 11 : 3); i++) { const f = k == 'cricket' ? R.r(3700, 4700) : 0, hz = k == 'cricket' ? R.r(31, 42) : R.r(9, 11.5), pan = R.r(.12, .88), a = R.r(.25, 1); let t = R.r(0, .6), y = 0, y2 = 0; while (t < T - .3) { const on = k == 'cricket' ? R.r(.5, 1.7) : R.r(1.5, 4), e = Math.min(T - .1, t + on), s0 = t * sr | 0, s1 = e * sr | 0; for (let s = s0; s < s1; s++) { const u = s / sr, p = (u * hz) % 1, w = Math.min(1, (u - t) * 9, (e - u) * 14); let v; if (k == 'cricket') v = Math.sin(u * f * 6.2832) * Math.pow(Math.max(0, Math.sin(p * Math.PI)), 3); else { const z = Math.random() * 2 - 1; y += (z - y) * .55; y2 += (y - y2) * .55; v = (z - y2) * (p < .32 ? Math.sin(p / .32 * Math.PI) : p > .42 && p < .8 ? .8 * Math.sin((p - .42) / .38 * Math.PI) : 0); } v *= w * a; l[s] += v * (1 - pan); q[s] += v * pan; } t = e + (k == 'cricket' ? R.r(.2, 1.1) : R.r(.3, 1.6)); } }
+      const s = c.createBufferSource(), g = c.createGain(); s.buffer = B; s.loop = true; if (end) s.loopEnd = end; g.gain.value = 0; s.connect(g).connect(this.out); s.start(0, R() * T); L = this.loops[k] = { g, s }; }
     L.g.gain.setTargetAtTime(vol, c.currentTime, 1.2);
   }
   set(on) { this.on = on; if (this.ctx) this.out.gain.setTargetAtTime(on ? .9 : 0, this.ctx.currentTime, .15); }
@@ -84,7 +95,7 @@ export class Sound {
   update(dt, view, gust, leafy, speed) {
     const c = this.ctx; if (!c) return; const t = c.currentTime, L = c.listener, f = view.f, u = view.up, p = view.p; this.ear = p; this.right = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]]; this.leafy = leafy;
     if (L.positionX) { const k = .06; L.positionX.setTargetAtTime(p[0], t, k); L.positionY.setTargetAtTime(p[1], t, k); L.positionZ.setTargetAtTime(p[2], t, k); L.forwardX.setTargetAtTime(f[0], t, k); L.forwardY.setTargetAtTime(f[1], t, k); L.forwardZ.setTargetAtTime(f[2], t, k); L.upX.setTargetAtTime(u[0], t, k); L.upY.setTargetAtTime(u[1], t, k); L.upZ.setTargetAtTime(u[2], t, k); } else { L.setPosition(...p); L.setOrientation(...f, ...u); }
-    const h = clamp(p[1] / 26, 0, 1), g = gust; this.leaves.a.gain.setTargetAtTime((.02 + .10 * g * g) * lerp(.7, 1.5, h) * (this.crown ?? 1) + leafy * .03 * Math.min(1, speed), t, .35); this.leaves.b.frequency.setTargetAtTime(lerp(3100, 1900, g), t, .5); this.boughs.a.gain.setTargetAtTime((.012 + .075 * g * g * lerp(.6, 1.3, h)) * (1.5 - .5 * (this.crown ?? 1)), t, .6); this.air.a.gain.setTargetAtTime(.008 + .05 * g * h, t, .6);
-    if (!this.on || c.state != 'running') return; for (const b of this.birds) if (t > b.next) { const w = this.who ? this.who[b.k] : 1; if (w < .03) { b.next = t + R.r(2, 6); continue; } if (b.body && (b.body.st != 'perch' || b.body.t < 1.5)) { b.next = t + 1.2; continue; } const d = this.sing(b); b.until = t + d; b.next = t + d + R.r(b.a, b.b) * .8 / Math.min(w, 2.6); if (!b.body && ++b.moves % 3 == 0 && R() < .7) b.at = b.where(); }
+    const h = clamp(p[1] / 26, 0, 1), g = gust; this.leaves.a.gain.setTargetAtTime((.02 + .10 * g * g) * lerp(.7, 1.5, h) * (this.crown ?? 1) + leafy * .03 * Math.min(1, speed), t, .35); this.leaves.b.frequency.setTargetAtTime(lerp(3100, 1900, g), t, .5); this.boughs.a.gain.setTargetAtTime((this.hushed ?? 1) * (.012 + .075 * g * g * lerp(.6, 1.3, h)) * (1.5 - .5 * (this.crown ?? 1)), t, .6); this.air.a.gain.setTargetAtTime(.008 + .05 * g * h, t, .6);
+    if (!this.on || c.state != 'running') return; for (const b of this.birds) if (t > b.next) { const w = (this.who ? this.who[b.k] : 1) * (b.k == 'frog' ? 1 : this.calm ?? 1); if (w < .03) { b.next = t + R.r(2, 6); continue; } if (b.body && (b.body.st != 'perch' || b.body.t < 1.5)) { b.next = t + 1.2; continue; } const d = this.sing(b); b.until = t + d; b.next = t + d + R.r(b.a, b.b) * .8 / Math.min(w, 2.6); if (!b.body && ++b.moves % 3 == 0 && R() < .7) b.at = b.where(); }
   }
 }

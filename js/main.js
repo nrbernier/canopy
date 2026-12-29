@@ -9,8 +9,10 @@ import { Paws } from './paws.js';
 import { Birds } from './birds.js';
 import { Insects } from './insects.js';
 import { TIERS, pickTier, save } from './quality.js';
+import { Flow } from './flow.js';
+import { Tracks } from './tracks.js';
 import { clamp, lerp, noise3 } from './math.js';
-import { moment, today, seasonOf, dateOf, sunTimes, sunAt, phrase, DAYS, MONTHS, MORNING } from './almanac.js';
+import { moment, today, seasonOf, dateOf, sunTimes, sunAt, phrase, falls, DAYS, MONTHS, MORNING } from './almanac.js';
 
 const $ = (id) => document.getElementById(id), canvas = $('c'), tier = pickTier(), q = { ...TIERS[tier] }, test = new URLSearchParams(location.search).has('test');
 const breathe = () => new Promise(r => setTimeout(r, 0)), prog = { tex: 0, bark: 0, light: 0 };
@@ -40,9 +42,10 @@ async function boot() {
   const R = new Renderer(canvas, q), field = new Field(); show('Gathering leaves'); await breathe();
   const tex = R.loadTextures(p => { prog.tex = p; show(); }), F = plant(field); field.setBranches(F.branches); inhabit(F, field); log('forest grown'); show('Growing bark'); await breathe();
   const W = await sculptAll(F, field); log('wood ' + W.total); await tex; log('textures'); show('Letting the light in'); await breathe();
-  // the season and the hour, as they were left; or, if so chosen, those outside
-  const when = { season: 'summer', hour: MORNING, live: false }; try { const w = JSON.parse(save('when') || '{}'); if (DAYS[w.season]) when.season = w.season; if (w.hour >= 0 && w.hour < 24) when.hour = +w.hour; when.live = !!w.live; } catch {} const which = () => { const n = today(); return when.live ? moment(n.day, n.hour) : moment(DAYS[when.season], when.hour); };
-  R.setMoment(which()); R.build(F, field, W); log('built'); prog.light = .3; show(); await breathe(); await R.bakeLight(breathe); log('light'); prog.light = .6; show(); await breathe(); await R.bakePhotos(breathe); R.bakePano(); log('photos'); prog.light = 1; show(); await breathe();
+  // the season, the hour and the sky as they were left; or, if so chosen, the date and hour outside
+  const flow = new Flow(R), when = { season: 'summer', hour: MORNING, pace: 'day', sky: 'auto' }; try { const w = JSON.parse(save('when') || '{}'); if (DAYS[w.season]) when.season = w.season; if (w.hour >= 0 && w.hour < 24) when.hour = +w.hour; if (w.live) when.pace = 'live'; if (['still', 'day', 'live'].includes(w.pace)) when.pace = w.pace; if (['auto', 'fair', 'grey', 'fog', 'wet'].includes(w.sky)) when.sky = w.sky; } catch {}
+  if (test) when.pace = 'still', when.sky = 'fair'; const date = () => when.pace == 'live' ? today().day : DAYS[when.season], which = () => { flow.pace = when.pace; flow.W.jump(date()); return flow.at(date(), when.pace == 'live' ? today().hour : when.hour); }; flow.W.choose(when.sky, date());
+  const first = which(); R.setMoment(first); flow.begin(first); R.build(F, field, W); log('built'); prog.light = .3; show(); await breathe(); await R.bakeLight(breathe); log('light'); prog.light = .6; show(); await breathe(); await R.bakePhotos(breathe); R.bakePano(); log('photos'); prog.light = 1; show(); await breathe();
 
   const fit = () => { const d = Math.min(devicePixelRatio || 1, 2.5); let w = Math.max(320, innerWidth) * d, h = Math.max(320, innerHeight) * d; const k = Math.min(1, Math.sqrt(q.maxPx / (w * h))); R.resize(Math.round(w * k), Math.round(h * k), scale); };
   let scale = q.scale, time = 0; fit(); addEventListener('resize', fit);
@@ -51,9 +54,9 @@ async function boot() {
   const wind = (P, flex) => { const t = time, g = R.u.uGust.value * (.5 + .5 * Math.sin(P[0] * .11 + P[2] * .07 - t * .5)), k = (g + .12) * flex * flex * .075; return [(.35 + .6 * Math.sin(t * 1.1 + P[0] * .35 + P[1] * .2) + .22 * Math.sin(t * 2.6 + P[2] * 1.3)) * k, (.3 * Math.sin(t * 1.6 + P[2] * .5 + P[0] * .3) + .176 * Math.sin(t * 3 + P[0] * 1.1 + P[2])) * k, (.18 + .6 * Math.cos(t * .9 + P[2] * .35 + P[1] * .15) + .22 * Math.cos(t * 2.2 + P[0] * 1.2)) * k]; };
   const P = new Player(field), input = new Input(canvas), S = new Sound(), home = () => { P.place([-7, field.ground(-7, 13) + .1, 13], [4, 0, -10], .1); };
   home(); const st = window.claude?.hot?.data; if (st?.p) { P.place(st.p, st.f, st.a || 0); } window.claude?.hot?.snapshot?.(() => ({ p: P.p, f: P.fwd, a: P.pitch }));
-  let leafy = 0; P.on = { step: (r, b, v) => { S.step(r, b, v); if (Math.random() < leafy * .5) S.rustle(.12 + leafy * .2); }, leap: (f) => S.leap(f), land: (...a) => { S.land(...a); navigator.vibrate?.(9); }, splash: (p, v) => { S.splash(p, v); R.ripple(p[0], p[2], Math.min(.55, .12 + v * .05), time); navigator.vibrate?.(16); }, stroke: (p, v) => { S.stroke(v); R.ripple(p[0], p[2], .05 + .07 * v, time); } };
+  let leafy = 0; P.on = { step: (r, b, v) => { S.step(r, b, v); if (Math.random() < leafy * .5) S.rustle(.12 + leafy * .2); }, leap: (f) => S.leap(f), land: (...a) => { tracks.landed(a[0]); S.land(...a); navigator.vibrate?.(9); }, splash: (p, v) => { S.splash(p, v); R.ripple(p[0], p[2], Math.min(.55, .12 + v * .05), time); navigator.vibrate?.(16); }, stroke: (p, v) => { S.stroke(v); R.ripple(p[0], p[2], .05 + .07 * v, time); } };
 
-  const paws = new Paws(R, field, q.fur, F), birds = new Birds(R, F, field, S), insects = new Insects(R, F, field, S);
+  const paws = new Paws(R, field, q.fur, F), tracks = new Tracks(R, field, paws, q.tracks), birds = new Birds(R, F, field, S), insects = new Insects(R, F, field, S);
 
   const nature = (M) => { S.season(M); birds.season(M); insects.season(M); }; nature(R.now);
 
@@ -80,21 +83,24 @@ async function boot() {
   let lid = 1, open = 1, asleep = false, next = null, busy = false; const wait = (ms) => new Promise(r => setTimeout(r, ms));
   const doze = async (M) => {
     next = M; if (busy) return; busy = true; const T = performance.now();
-    try { while (next) { const M = next; next = null; $('doze').textContent = `${M.season[0].toUpperCase() + M.season.slice(1)}, ${phrase(M.day, M.hour).toLowerCase()}`; document.body.classList.add('doze'); open = 0; await wait(test ? 0 : lid > .02 ? 950 : 60); lid = 0; asleep = true; await breathe(); await R.dress(M, breathe); nature(M); birds.update(.016, P, time, wind); for (let i = 0; i < 3; i++) { R.m.fin.uniforms.uFade.value = 0; lens(P.view); R.render(P.view, .5, time); await breathe(); } R.reset = 1; } }
+    try { while (next) { const M = next; next = null; $('doze').textContent = `${M.season[0].toUpperCase() + M.season.slice(1)}, ${phrase(M.day, M.hour).toLowerCase()}`; document.body.classList.add('doze'); open = 0; await wait(test ? 0 : lid > .02 ? 950 : 60); lid = 0; asleep = true; await breathe(); if (M.day !== R.now.day) tracks.clear(); await R.dress(M, breathe); flow.begin(M); nature(M); birds.update(.016, P, time, wind); for (let i = 0; i < 3; i++) { R.m.fin.uniforms.uFade.value = 0; lens(P.view); R.render(P.view, .5, time); await breathe(); } R.reset = 1; } }
     finally { asleep = busy = false; open = 1; acc = cnt = 0; document.body.classList.remove('doze'); log('dozed ' + (performance.now() - T | 0)); }
   };
+  let lean = [0, 0, 0], seat = -1;
   const step = (dt, inp) => {
     inp.yaw /= 1 + .55 * focus; inp.pitch /= 1 + .55 * focus;
-    time += dt; const u = R.u; u.uGust.value = clamp(.42 + .5 * noise3(time * .055, 3.3, 0) + .22 * noise3(time * .21, 8.1, 0), .12, 1);
-    if (inp.jump) P.leap(); P.update(dt, inp, wind); lens(P.view); gaze(dt, inp, P.view); paws.update(dt, P); birds.update(dt, P, time, wind); insects.update(dt, P, time); if (!birds.bound && S.birds.length) birds.bind(); u.uBodyOn.value = 1; u.uShake.value.set(P.p[0], P.p[1], P.p[2], P.x); u.uStand.value.set(P.n[0], P.n[1], P.n[2], P.air || P.swim ? 0 : 1); leafy += (clamp((R.nearLeaves || 0) / 60, 0, 1) - leafy) * (1 - Math.exp(-dt * 4)); S.update(dt, P.view, u.uGust.value, leafy, P.speed); naming(dt); water();
+    time += dt; const u = R.u; u.uGust.value = clamp((.42 + .5 * noise3(time * .055, 3.3, 0) + .22 * noise3(time * .21, 8.1, 0)) * R.now.weather.wind, .10, 1);
+    if (inp.jump) P.leap(); P.update(dt, inp, wind); lens(P.view); gaze(dt, inp, P.view); paws.update(dt, P); tracks.update(dt, P, R.now.weather.flakes / (flow.pace == 'live' ? 3600 : 200)); birds.update(dt, P, time, wind); insects.update(dt, P, time); if (!birds.bound && S.birds.length) birds.bind(); u.uBodyOn.value = 1; u.uShake.value.set(P.p[0], P.p[1], P.p[2], P.x); u.uSway.value.set(...(P.air || P.swim || P.branch !== seat ? [0, 0, 0] : P.sway.map((x, i) => x - lean[i]))); lean = P.sway; seat = P.branch; u.uStand.value.set(P.n[0], P.n[1], P.n[2], P.air || P.swim ? 0 : 1); leafy += (clamp((R.nearLeaves || 0) / 60, 0, 1) - leafy) * (1 - Math.exp(-dt * 4)); S.update(dt, P.view, u.uGust.value, leafy, P.speed); naming(dt); water();
   };
+  // Time and weather go on, a sliver of work each frame.
+  let tock = 0, kept = 0; const passing = (dt) => { if (busy) return; flow.update(dt); tock += dt; if (tock < .5) return; birds.hour(R.now); insects.hour(R.now, tock); S.hour(R.now); kept += tock; tock = 0; if (when.pace == 'day') when.hour = flow.hour; if (kept > 15) { kept = 0; if (!test && when.pace == 'day') save('when', JSON.stringify(when)); } if (document.body.classList.contains('sky') && !held) sheet(); };
   const frame = (t) => { if (stopped) return; requestAnimationFrame(frame); const ms = t - last; last = t; const dt = clamp(ms / 1000, .001, .05); if (document.hidden) return; if (asleep) { if (playing) input.read(dt); return; } adapt(ms);
-    const inp = playing ? input.read(dt) : { x: 0, y: 0, yaw: Math.sin(time * .16) * .0005, pitch: 0 }; step(dt, inp); fade += ((playing ? 1 : .82) - fade) * (1 - Math.exp(-dt * 1.4)); lid += (open - lid) * (1 - Math.exp(-dt * (open ? 1.9 : 5.5))); R.m.fin.uniforms.uFade.value = fade * lid; R.render(P.view, dt, time);
+    const inp = playing ? input.read(dt) : { x: 0, y: 0, yaw: Math.sin(time * .16) * .0005, pitch: 0 }; step(dt, inp); if (!stopped) passing(dt); fade += ((playing ? 1 : .82) - fade) * (1 - Math.exp(-dt * 1.4)); lid += (open - lid) * (1 - Math.exp(-dt * (open ? 1.9 : 5.5))); R.m.fin.uniforms.uFade.value = fade * lid; R.render(P.view, dt, time);
     dot.className = playing ? P.air ? 'air' : P.aim ? 'reach' : 'idle' : ''; };
 
   // tall phone screens need a wider lens
   const lens = (v) => { const a = R.outW / R.outH; if (a < 1.1) v.fov = clamp(2 * Math.atan(Math.tan(v.fov * .5) * .72 / a), v.fov, 1.66); };
-  const g = window.game = { lens, paws, birds, insects, R, field, F, W, P, S, input, wind, step, home, doze, moment, DAYS, get time() { return time; }, get focus() { return focus; } };
+  const g = window.game = { lens, paws, tracks, birds, insects, R, field, F, W, P, S, input, wind, step, home, doze, flow, passing, moment, DAYS, get time() { return time; }, get focus() { return focus; } };
   if (test) (await import('./debug.js')).install(g, canvas);
   // compile every shader before the curtain rises
   lens(P.view); R.render(P.view, .016, 0); await breathe(); for (let i = 1; i < 4; i++) { R.render(P.view, .5, i * .016); await breathe(); }
@@ -105,19 +111,23 @@ async function boot() {
   $('go').addEventListener('click', enter); addEventListener('keydown', e => { if (!playing && e.code == 'Enter') enter(); });
   const panel = (on) => { sky(false); document.body.classList.toggle('menu', on); input.active = playing && !on; if (on) input.release(); if (on) document.exitPointerLock?.(); $('gear').setAttribute('aria-expanded', on); };
   $('gear').addEventListener('click', () => panel(!document.body.classList.contains('menu'))); $('close').addEventListener('click', () => panel(false)); addEventListener('keydown', e => { if (e.code == 'KeyM' && playing) sound(); });
-  // ---- season and time
-  const hhmm = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60) % 24}:${String(m % 60).padStart(2, '0')}`; }, sheet = (first) => {
-    const M = when.live ? today() : { day: DAYS[when.season], hour: when.hour }, [a, b] = sunTimes(M.day), [d, m] = dateOf(M.day), s = seasonOf(M.day);
-    document.querySelectorAll('[data-s]').forEach(x => x.setAttribute('aria-pressed', !when.live && x.dataset.s == when.season)); $('hour').value = M.hour; $('hour').disabled = when.live; $('live').setAttribute('aria-pressed', when.live); $('live').textContent = when.live ? 'On' : 'Off';
-    $('hourt').textContent = `${phrase(M.day, M.hour)}, ${hhmm(M.hour)}`; $('dayt').textContent = `${when.live ? 'Today' : `${d} ${MONTHS[m]}`}. Sun up ${hhmm(a)}, down ${hhmm(b)}.`; $('hour').setAttribute('aria-valuetext', $('hourt').textContent);
-    const col = (h) => { const e = sunAt(M.day, h)[0] * 57.3; return e < -8 ? '#1b2740' : e < -2 ? '#4a4f78' : e < 5 ? '#d98a52' : e < 14 ? '#d9c084' : '#8fb7d6'; }; $('hour').style.setProperty('--day', `linear-gradient(90deg,${Array.from({ length: 49 }, (_, i) => `${col(i / 2)} ${(i / 48 * 100).toFixed(1)}%`).join(',')})`);
+  // ---- season, time and weather
+  let held = false; const hhmm = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60) % 24}:${String(m % 60).padStart(2, '0')}`; }, sheet = () => {
+    const live = when.pace == 'live', M = live ? today() : { day: DAYS[when.season], hour: when.hour }, [a, b] = sunTimes(M.day), [d, m] = dateOf(M.day), s = seasonOf(M.day), press = (q, k, v) => document.querySelectorAll(`[data-${q}]`).forEach(x => x.setAttribute('aria-pressed', x.dataset[k] == v));
+    press('season', 'season', live ? s : when.season); press('pace', 'pace', when.pace); press('sky', 'sky', when.sky); if (!held) $('hour').value = M.hour; $('hour').disabled = live;
+    $('hourt').textContent = `${phrase(M.day, M.hour)}, ${hhmm(M.hour)}`; $('dayt').textContent = `${live ? 'Today' : `${d} ${MONTHS[m]}`}. Sun up ${hhmm(a)}, down ${hhmm(b)}.`; $('hour').setAttribute('aria-valuetext', $('hourt').textContent); $('wet').textContent = falls(M.day) == 'snow' ? 'Snow' : 'Rain';
+    if (sheet.day !== M.day) { sheet.day = M.day; const col = (h) => { const e = sunAt(M.day, h)[0] * 57.3; return e < -8 ? '#1b2740' : e < -2 ? '#4a4f78' : e < 5 ? '#d98a52' : e < 14 ? '#d9c084' : '#8fb7d6'; }; $('hour').style.setProperty('--day', `linear-gradient(90deg,${Array.from({ length: 49 }, (_, i) => `${col(i / 2)} ${(i / 48 * 100).toFixed(1)}%`).join(',')})`); }
   };
-  let later = 0; const change = (ms) => { sheet(); save('when', JSON.stringify(when)); clearTimeout(later); later = setTimeout(() => doze(which()), ms); };
+  let later = 0; const change = (ms) => { sheet(); save('when', JSON.stringify(when)); clearTimeout(later); later = setTimeout(() => { held = false; doze(which()); }, ms); }, each = (k, f) => document.querySelectorAll(`[data-${k}]`).forEach(x => x.addEventListener('click', () => f(x.dataset[k])));
   const sky = (on) => { if (on) { panel(false); sheet(); document.exitPointerLock?.(); } document.body.classList.toggle('sky', on); input.active = playing && !on; if (on) input.release(); $('when').setAttribute('aria-expanded', on); };
-  $('when').addEventListener('click', () => sky(!document.body.classList.contains('sky'))); $('skyx').addEventListener('click', () => sky(false)); document.querySelectorAll('[data-s]').forEach(x => x.addEventListener('click', () => { when.season = x.dataset.s; when.live = false; change(250); }));
-  $('hour').addEventListener('input', e => { when.hour = +e.target.value; change(900); }); $('live').addEventListener('click', () => { when.live = !when.live; if (!when.live) { const n = today(); when.season = seasonOf(n.day); when.hour = Math.round(n.hour * 6) / 6 % 24; } change(250); }); sheet();
+  $('when').addEventListener('click', () => sky(!document.body.classList.contains('sky'))); $('skyx').addEventListener('click', () => sky(false));
+  each('season', (s) => { if (when.pace == 'live') { when.pace = 'day'; when.hour = today().hour; } when.season = s; change(250); });
+  $('hour').addEventListener('input', e => { held = true; when.hour = +e.target.value; change(900); });
+  // only a jump in time needs closed eyes; a new pace or other weather comes about by itself
+  each('pace', (p) => { const was = when.pace; if (p == was) return; if (was == 'live') { const n = today(); when.season = seasonOf(n.day); when.hour = n.hour; } when.pace = p; if (p == 'live' || was == 'live') change(250); else { flow.pace = p; when.hour = flow.hour; sheet(); save('when', JSON.stringify(when)); } });
+  each('sky', (k) => { when.sky = k; flow.W.choose(k, R.now.day); sheet(); save('when', JSON.stringify(when)); }); sheet();
   // back after a while, with the hour outside: the light has moved on
-  document.addEventListener('visibilitychange', () => { if (document.hidden || !when.live || busy) return; const n = today(), o = R.now; if (n.day != o.day || Math.abs(n.hour - o.hour) > .4) doze(which()); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden || when.pace != 'live' || busy) return; const n = today(), o = R.now; if (n.day != o.day || Math.abs(n.hour - o.hour) > .4) doze(which()); });
   const sound = () => { S.set(!S.on); $('snd').setAttribute('aria-pressed', S.on); $('snd').textContent = S.on ? 'On' : 'Off'; }; $('snd').addEventListener('click', sound);
   $('sens').addEventListener('input', e => { input.sens = +e.target.value; save('sens', input.sens); }); input.sens = +(save('sens') || 1); $('sens').value = input.sens;
   const calm = matchMedia('(prefers-reduced-motion:reduce)').matches; P.motion = +(save('motion') ?? (calm ? 0 : .7)); $('mot').value = P.motion; $('mot').addEventListener('input', e => { P.motion = +e.target.value; save('motion', P.motion); });

@@ -110,11 +110,13 @@ export class Insects {
   }
   // Warm days bring them out; cold, dark or low sun sends them away. Orb webs hang from late spring until the leaves are down.
   season(M) {
-    const Y = M.year; this.alive = Y.warm > .35; this.day = this.alive && M.light.sunHeight > 8; this.beetles.m.visible = this.alive; for (const g of [this.fl, this.hv]) g.m.visible = this.day; if (!this.day) this.ants.m.visible = false; this.sp.m.visible = this.webs.visible = M.day > 140 && M.day < 312;
+    const Y = M.year; this.alive = Y.warm > .35; this.day = this.alive && M.light.sunHeight > 8 && M.weather.sun > .3 && M.weather.rain < .05; this.out = this.day ? 1 : 0; this.beetles.m.visible = this.alive; for (const g of [this.fl, this.hv]) g.m.visible = this.day; if (!this.day) this.ants.m.visible = false; this.sp.m.visible = this.webs.visible = M.day > 140 && M.day < 312;
     if (this.day) { const L = this.sunspots(); if (L.length > 8) { this.sunny = L; for (const b of this.fS) b.goal = L[this.r.i(L.length)]; for (const h of this.hS) h.c = add(L[this.r.i(L.length)], [0, this.r.r(.35, 1.5), 0]); } }
   }
+  // Within a day they come and go by degrees: sun and dry air bring them out.
+  hour(M, dt) { const W = M.weather, on = this.alive && M.light.sunHeight > 8 && W.sun > .3 && W.rain < .05; this.out = clamp((this.out ?? 1) + (on ? dt / 25 : -dt / 12), 0, 1); const day = this.out > 0; if (day && !this.day && this.alive) { const L = this.sunspots(); if (L.length > 8) { this.sunny = L; for (const b of this.fS) b.goal = L[this.r.i(L.length)]; for (const h of this.hS) h.c = add(L[this.r.i(L.length)], [0, this.r.r(.35, 1.5), 0]); } } if (day !== this.day) { this.day = day; for (const g of [this.fl, this.hv]) g.m.visible = day; if (!day) this.ants.m.visible = false; } }
   sunspots() { const r = this.r, field = this.f, L = []; for (let i = 0; i < 900 && L.length < 60; i++) { const a = r() * TAU, l = 24 * Math.sqrt(r()), x = Math.cos(a) * l, z = Math.sin(a) * l, y = field.ground(x, z); if (field.wood(x, y + .3, z) < .28) continue; if (field.ray([x, y + .3, z], SUN, 22) > 0) continue; L.push([x, y, z]); } return L; }
-  put(G, i, p, s, X, Y, Z, a, b, c, d) { const q = quatFromBasis(X, Y, Z), o = i * 4, A = G.at, P = A.iPos.array, Q = A.iQ.array, I = A.iA.array; P[o] = p[0]; P[o + 1] = p[1]; P[o + 2] = p[2]; P[o + 3] = s; Q[o] = q[0]; Q[o + 1] = q[1]; Q[o + 2] = q[2]; Q[o + 3] = q[3]; I[o] = a; I[o + 1] = b; I[o + 2] = c; I[o + 3] = d; }
+  put(G, i, p, s, X, Y, Z, a, b, c, d) { const q = quatFromBasis(X, Y, Z), o = i * 4, A = G.at, P = A.iPos.array, Q = A.iQ.array, I = A.iA.array; P[o] = p[0]; P[o + 1] = p[1]; P[o + 2] = p[2]; P[o + 3] = G === this.beetles || G === this.sp ? s : s * Math.min(1, (this.out ?? 1) * 1.5); Q[o] = q[0]; Q[o + 1] = q[1]; Q[o + 2] = q[2]; Q[o + 3] = q[3]; I[o] = a; I[o + 1] = b; I[o + 2] = c; I[o + 3] = d; }
   frame(d, n) { const Z = norm(sub(d, mul(n, dot(d, n)))), X = norm(cross(n, Z)); return [X, n, Z]; }
   flush(G) { for (const k in G.at) G.at[k].needsUpdate = true; }
   update(dt, P, time) {

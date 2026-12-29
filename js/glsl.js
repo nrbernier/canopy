@@ -3,10 +3,11 @@ export const COMMON = /* glsl */`
 precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray; precision highp sampler3D;
 #define PI 3.14159265
 uniform float uTime; uniform float uFrame; uniform vec3 uCam; uniform mat4 uVP; uniform vec3 uSun; uniform vec3 uSunCol;
-uniform sampler2D tShadow; uniform mat4 uShM; uniform vec4 uShP; // texel, metres across, metres deep, taps
+uniform sampler2D tShadow, tShadowB; uniform mat4 uShM, uShMB; uniform float uShMix; uniform vec4 uShP; // the shadows on show and those being faded in; texel, metres across, metres deep, taps
 uniform sampler3D tGI0, tGI1, tNoise; uniform vec3 uGIo, uGIs; uniform sampler2D tGround; uniform vec4 uGround; // size, -, -, -
 uniform float uGust; uniform vec4 uShake, uStand; uniform float uBias; uniform vec3 uFill; uniform float uWater, uPhK;
-uniform float uSnow, uBare; uniform vec4 uAir, uLeafy[18], uFlora; // season: snow; (mist by the water, warmth, cold, -); per kind of leaf: size, share still on the tree, turn of colour, freshness; (herbs, spring flowers, litter, golden floor)
+uniform float uSnow, uBare; uniform vec4 uWet; // weather: wetness, rain, falling snow, closed cloud
+uniform vec4 uAir, uLeafy[18], uFlora; // season: snow; (mist by the water, warmth, cold, fog); per kind of leaf: size, share still on the tree, turn of colour, freshness; (herbs, spring flowers, litter, golden floor)
 float stand(vec3 p){ return .5 + .5*sin(p.x*.31 + 1.7)*sin(p.z*.27 + .6); }   // no two trees are equally far on
 vec3 rotq(vec4 q, vec3 v){ return v + 2.*cross(q.xyz, cross(q.xyz, v) + q.w*v); }
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(.06711056,.00583715)))); }
@@ -27,14 +28,15 @@ vec3 giAt(vec3 P, vec3 N){ vec3 q = (P - uGIo)*uGIs; vec4 a = texture(tGI0, q), 
 vec2 disc(float i, float n, float r){ float a = i*2.399963 + r*6.2831853, d = sqrt((i + .5)/n); return vec2(cos(a), sin(a))*d; }
 // Sun through the leaves: the farther the leaf that casts it, the softer the shadow, as with the real solar disc.
 float sunAt(vec3 P, vec3 N, float r){
+  if (uSunCol.g < .004) return 0.;
   vec3 W = P + N*.012 + uSun*.012;
   W.xz += (vec2(sin(uTime*.9 + P.z*1.7 + P.x*.6), cos(uTime*.75 + P.x*1.5)) + .5*vec2(sin(uTime*2.1 + P.x*3.), cos(uTime*1.8 + P.z*3.3)))*.028*(uGust + .25);
-  vec3 s = (uShM*vec4(W, 1.)).xyz; if (s.x < 0. || s.y < 0. || s.x > 1. || s.y > 1. || s.z > 1.) return 1.;
-  float m = 1./uShP.y, z = s.z - uBias/uShP.z, ab = 0., nb = 0.;
-  for (int i = 0; i < 5; i++){ float d = texture(tShadow, s.xy + disc(float(i), 5., r)*.13*m).r; if (d < z){ ab += d; nb += 1.; } }
+  vec3 s = (uShM*vec4(W, 1.)).xyz, sB = uShMix > 0. ? (uShMB*vec4(W, 1.)).xyz : s; if (s.x < 0. || s.y < 0. || s.x > 1. || s.y > 1. || s.z > 1.) return 1.;
+  float m = 1./uShP.y, bz = uBias/uShP.z, ab = 0., nb = 0., g = fract(r*5.31 + .17);   // while the sun moves on, each sample looks into one of the two maps, in proportion
+  for (int i = 0; i < 5; i++){ bool b = fract(float(i)*.618034 + g) < uShMix; vec3 q = b ? sB : s; vec2 u = q.xy + disc(float(i), 5., r)*.13*m; float d = b ? textureLod(tShadowB, u, 0.).r : textureLod(tShadow, u, 0.).r; if (d < q.z - bz){ ab += q.z - bz - d; nb += 1.; } }
   if (nb < .5) return 1.;
-  float gap = (z - ab/nb)*uShP.z, w = clamp(gap*.0062, .008, .2)*m, l = 0., n = uShP.w; float rr = fract(r*7.13 + .37);
-  for (float i = 0.; i < n; i++) l += step(z, texture(tShadow, s.xy + disc(i, n, rr)*w).r);
+  float w = clamp(ab/nb*uShP.z*.0062, .008, .2)*m, l = 0., n = uShP.w; float rr = fract(r*7.13 + .37);
+  for (float i = 0.; i < n; i++){ bool b = fract(i*.618034 + g) < uShMix; vec3 q = b ? sB : s; vec2 u = q.xy + disc(i, n, rr)*w; l += step(q.z - bz, b ? textureLod(tShadowB, u, 0.).r : textureLod(tShadow, u, 0.).r); }
   return l/n;
 }
 #ifdef NOBODY
@@ -65,6 +67,7 @@ vec4 shade(Surf s, float r){
 vec3 lin(vec3 c){ return c*c*(c*.305306 + .682171)*1.0 + c*.012523; }
 #define SNOW vec3(.80,.83,.88)
 float snowOn(vec3 P, vec3 N){ if (uSnow < .01) return 0.; float n = texture(tNoise, P*1.7).g*.55 + texture(tNoise, P*6.1).r*.45; return smoothstep(0., .24, (N.y - .40 - (1. - uSnow)*.75)*1.3 + (n - .5)*.75); }
+float wetOn(vec3 P, float up){ return uWet.x < .01 ? 0. : uWet.x*smoothstep(-.95, .35, up + (texture(tNoise, P*.8).b - .5)*1.7); }   // undersides and the lee stay dry in patches
 `;
 
 const FETCH = /* glsl */`
@@ -113,14 +116,14 @@ float relief(Bark s, float dist, out float ms){
 }`;
 export const WOOD_VS = COMMON + FETCH + MATFN + SURF + /* glsl */`
 in vec2 position; in float aIdx;
-out vec3 vP; out vec3 vN; out vec3 vT; out vec3 vB; out vec4 vU; out vec4 vTint; flat out vec4 vM;
+out vec3 vP; out vec3 vR; out vec3 vN; out vec3 vT; out vec3 vB; out vec4 vU; out vec4 vTint; flat out vec4 vM;
 void main(){
   Bark s = surf(aIdx, position); vec3 P = s.P, nn = s.N;
 #ifndef SHADOW
   float dist = distance(P, uCam), fade = uRelief > 0. ? smoothstep(uRelief, uRelief*.45, dist) : 0.; if (fade > 0.){ float ms; P += nn*relief(s, dist, ms)*fade; }
   if (uSnow > .01) P.y += uSnow*.018*smoothstep(.35, .95, nn.y)*smoothstep(.001, .05, s.r)*(.4 + texture(tNoise, s.P*3.1).g)*smoothstep(.2, 1.1, dist);   // trodden flat where we are
 #endif
-  P += wind(P, s.flex);
+  vR = P; P += wind(P, s.flex);   // vR: where this bit of bark is at rest; moss, lichen and snow are painted there, or they would slide about when the branch sways
   vP = P; vN = nn; vT = normalize(s.du - nn*dot(nn, s.du) + 1e-7); vB = normalize(s.dv - nn*dot(nn, s.dv) + 1e-7); vU = vec4(s.uv, s.r, s.sd); vTint = vec4(s.tint, s.stretch); vM = vec4(s.mat, s.moss, s.level, 0.);
   gl_Position = uVP*vec4(P, 1.);
 }`;
@@ -162,7 +165,7 @@ void main(){
 
 export const WOOD_FS = COMMON + LIGHT + MATFN + /* glsl */`
 uniform vec4 uHoles[4], uHoleD[4];
-in vec3 vP; in vec3 vN; in vec3 vT; in vec3 vB; in vec4 vU; in vec4 vTint; flat in vec4 vM; out vec4 o;
+in vec3 vP; in vec3 vR; in vec3 vN; in vec3 vT; in vec3 vB; in vec4 vU; in vec4 vTint; flat in vec4 vM; out vec4 o;
 void main(){
   vec3 V = uCam - vP; float dist = length(V); V /= dist; vec4 m = uMat[int(vM.x)]; float mat = vM.x;
   float lv = clamp(log2(6.2832*vU.z/m.x), 0., 6.), l0 = floor(lv), f = smoothstep(.35, .65, lv - l0), k = exp2(l0);
@@ -170,28 +173,29 @@ void main(){
   if (f < 1.){ al = textureGrad(tMatC, vec3(uv, mat), dx, dy).rgb; d = textureGrad(tMatD, vec3(uv, mat), dx, dy).rgb; }
   if (f > 0.){ vec2 u2 = vU.xy*k*2. + vU.w; vec3 a2 = textureGrad(tMatC, vec3(u2, mat), dx*2., dy*2.).rgb, d2 = textureGrad(tMatD, vec3(u2, mat), dx*2., dy*2.).rgb; al = f < 1. ? mix(al, a2, f) : a2; d = f < 1. ? mix(d, d2, f) : d2; }
   vec3 aP = abs(normalize(vN)), pX = dFdx(vP), pY = dFdy(vP); float st = smoothstep(1.35, 1.8, vTint.w);
-  if (st > 0.){ vec2 q = aP.y > .75 ? vP.xz : aP.x > aP.z ? vec2(vP.z, -vP.y) : vec2(vP.x, -vP.y), qx = aP.y > .75 ? pX.xz : aP.x > aP.z ? vec2(pX.z, -pX.y) : vec2(pX.x, -pX.y), qy = aP.y > .75 ? pY.xz : aP.x > aP.z ? vec2(pY.z, -pY.y) : vec2(pY.x, -pY.y); float t = 1.5/m.x; al = mix(al, textureGrad(tMatC, vec3(q*t, mat), qx*t, qy*t).rgb, st); d = mix(d, textureGrad(tMatD, vec3(q*t, mat), qx*t, qy*t).rgb, st); }
-  float near = smoothstep(1.3, .35, dist); if (near > 0.){ vec2 u3 = (f > .5 ? vU.xy*k*2. : vU.xy*k)*4.7 + .37; vec2 gx = dx*4.7*(1. + step(.5, f)), gy = dy*4.7*(1. + step(.5, f)); vec3 dd = textureGrad(tMatD, vec3(u3, mat), gx, gy).rgb; float cd = dot(textureGrad(tMatC, vec3(u3, mat), gx, gy).rgb, vec3(.33)); float fp = length(pX) + length(pY), w1 = smoothstep(.0055, .0015, fp), w2 = smoothstep(.0026, .0007, fp); vec4 g1 = texture(tNoise, vP*27.), g2 = texture(tNoise, vP*61.); float gr = (g1.r - .5)*w1 + (g2.g - .5)*w2; al *= mix(1., (.78 + .46*cd)*(1. + .7*gr), near); d.xy += ((dd.xy - .5)*.3 + (g1.ba - .5)*.22*w1 + (g2.ba - .5)*.18*w2)*near; d.b = clamp(d.b + (dd.b - .5)*.22*near, 0., 1.); }
-  al = lin(al)*vTint.rgb; float h = d.b, big = texture(tNoise, vP*.35).a; al *= .72 + .56*big;
-  vec3 N0 = normalize(vN), nt = vec3((d.xy*2. - 1.)*m.w, 1.); float rough = m.z, ao = mix(.42, 1., smoothstep(0., .62, h)), g = vP.y - groundAt(vP.xz).x;
-  float ms = mossMask(vP, N0, vM.y, h);
+  if (st > 0.){ vec2 q = aP.y > .75 ? vR.xz : aP.x > aP.z ? vec2(vR.z, -vR.y) : vec2(vR.x, -vR.y), qx = aP.y > .75 ? pX.xz : aP.x > aP.z ? vec2(pX.z, -pX.y) : vec2(pX.x, -pX.y), qy = aP.y > .75 ? pY.xz : aP.x > aP.z ? vec2(pY.z, -pY.y) : vec2(pY.x, -pY.y); float t = 1.5/m.x; al = mix(al, textureGrad(tMatC, vec3(q*t, mat), qx*t, qy*t).rgb, st); d = mix(d, textureGrad(tMatD, vec3(q*t, mat), qx*t, qy*t).rgb, st); }
+  float near = smoothstep(1.3, .35, dist); if (near > 0.){ vec2 u3 = (f > .5 ? vU.xy*k*2. : vU.xy*k)*4.7 + .37; vec2 gx = dx*4.7*(1. + step(.5, f)), gy = dy*4.7*(1. + step(.5, f)); vec3 dd = textureGrad(tMatD, vec3(u3, mat), gx, gy).rgb; float cd = dot(textureGrad(tMatC, vec3(u3, mat), gx, gy).rgb, vec3(.33)); float fp = length(pX) + length(pY), w1 = smoothstep(.0055, .0015, fp), w2 = smoothstep(.0026, .0007, fp); vec4 g1 = texture(tNoise, vR*27.), g2 = texture(tNoise, vR*61.); float gr = (g1.r - .5)*w1 + (g2.g - .5)*w2; al *= mix(1., (.78 + .46*cd)*(1. + .7*gr), near); d.xy += ((dd.xy - .5)*.3 + (g1.ba - .5)*.22*w1 + (g2.ba - .5)*.18*w2)*near; d.b = clamp(d.b + (dd.b - .5)*.22*near, 0., 1.); }
+  al = lin(al)*vTint.rgb; float h = d.b, big = texture(tNoise, vR*.35).a; al *= .72 + .56*big;
+  vec3 N0 = normalize(vN), nt = vec3((d.xy*2. - 1.)*m.w, 1.); float rough = m.z, ao = mix(.42, 1., smoothstep(0., .62, h)), g = vR.y - groundAt(vR.xz).x;
+  float ms = mossMask(vR, N0, vM.y, h);
   // crustose lichen in pale discs on the drier bark
-  float li = texture(tNoise, vP*2.1).g*.6 + texture(tNoise, vP*6.7).r*.4; li = smoothstep(.66, .7, li + big*.12)*(1. - ms)*.5*smoothstep(.0,.35,vM.y)*step(vM.x, 5.5)*(vM.x > 2.5 && vM.x < 3.5 ? .35 : 1.); al = mix(al, vec3(.27,.31,.22)*(.7 + .5*h), li);
+  float li = texture(tNoise, vR*2.1).g*.6 + texture(tNoise, vR*6.7).r*.4; li = smoothstep(.66, .7, li + big*.12)*(1. - ms)*.5*smoothstep(.0,.35,vM.y)*step(vM.x, 5.5)*(vM.x > 2.5 && vM.x < 3.5 ? .35 : 1.); al = mix(al, vec3(.27,.31,.22)*(.7 + .5*h), li);
   if (ms > .003){
-    vec3 an = abs(N0); vec2 mu = an.y > .62 ? vP.xz : an.x > an.z ? vP.zy : vP.xy; mu *= 2.7; vec3 gx = dFdx(vP)*2., gy = dFdy(vP)*2.; vec2 g1 = vec2(length(gx.xz) + abs(gx.y), 0.), g2 = vec2(0., length(gy.xz) + abs(gy.y));
+    vec3 an = abs(N0); vec2 mu = an.y > .62 ? vR.xz : an.x > an.z ? vR.zy : vR.xy; mu *= 2.7; vec3 gx = dFdx(vP)*2., gy = dFdy(vP)*2.; vec2 g1 = vec2(length(gx.xz) + abs(gx.y), 0.), g2 = vec2(0., length(gy.xz) + abs(gy.y));
     vec3 mc = lin(textureGrad(tMatC, vec3(mu, 9.), g1, g2).rgb); vec3 md = textureGrad(tMatD, vec3(mu, 9.), g1, g2).rgb;
-    float fz = mix(.5, texture(tNoise, vP*19.).r, smoothstep(.012, .003, length(pX) + length(pY))); mc = mix(mc, vec3(.075,.115,.018), .62)*mix(vec3(.62,.75,.55), vec3(1.5,1.35,1.), texture(tNoise, vP*.9).b)*(.55 + .8*fz);
+    float fz = mix(.5, texture(tNoise, vR*19.).r, smoothstep(.012, .003, length(pX) + length(pY))); mc = mix(mc, vec3(.075,.115,.018), .62)*mix(vec3(.62,.75,.55), vec3(1.5,1.35,1.), texture(tNoise, vR*.9).b)*(.55 + .8*fz);
     float fuzz = pow(1. - max(dot(N0, V), 0.), 3.); mc *= 1. + fuzz*1.1;
     al = mix(al, mc, ms); nt = mix(nt, vec3((md.xy*2. - 1.)*.6, 1.), ms); rough = mix(rough, .97, ms); ao = mix(ao, mix(.62, 1., md.b), ms);
   }
-  float sn = snowOn(vP, normalize(N0 + vec3(0., (h - .5)*.5, 0.))); if (sn > 0.){ al = mix(al, SNOW, sn); nt = mix(nt, vec3((texture(tNoise, vP*14.).rg - .5)*.5, 1.), sn); rough = mix(rough, .82, sn); ao = mix(ao, 1., sn); }
+  float sn = snowOn(vR, normalize(N0 + vec3(0., (h - .5)*.5, 0.))); if (sn > 0.){ al = mix(al, SNOW, sn); nt = mix(nt, vec3((texture(tNoise, vR*14.).rg - .5)*.5, 1.), sn); rough = mix(rough, .82, sn); ao = mix(ao, 1., sn); }
+  float wt = wetOn(vR, N0.y)*(1. - sn); if (wt > 0.){ al *= mix(1., mix(.46, .74, ms), wt); rough = mix(rough, mix(.30, .6, ms), wt); }   // wet bark: darker, and it shines
   // hollows: bare rotten wood, darker the deeper it goes
-  if (dist < 26.) for (int i = 0; i < 4; i++){ vec3 q = (vP - uHoles[i].xyz)*vec3(1., uHoleD[i].w, 1.); float l = length(q)/uHoles[i].w; if (l < 1.25){ float dp = -dot(q, uHoleD[i].xyz)/uHoles[i].w, k = smoothstep(1.12, .99, l)*smoothstep(-.02, .5, dp + (h - .5)*.18); al = mix(al, vec3(.115,.078,.048)*(.4 + .95*h), k); ao *= mix(1., .24, k*smoothstep(.0, .9, dp)); ms *= 1. - k; rough = mix(rough, .95, k); } }
+  if (dist < 26.) for (int i = 0; i < 4; i++){ vec3 q = (vR - uHoles[i].xyz)*vec3(1., uHoleD[i].w, 1.); float l = length(q)/uHoles[i].w; if (l < 1.25){ float dp = -dot(q, uHoleD[i].xyz)/uHoles[i].w, k = smoothstep(1.12, .99, l)*smoothstep(-.02, .5, dp + (h - .5)*.18); al = mix(al, vec3(.115,.078,.048)*(.4 + .95*h), k); ao *= mix(1., .24, k*smoothstep(.0, .9, dp)); ms *= 1. - k; rough = mix(rough, .95, k); } }
   // soil and litter creep up where wood meets ground
-  float gm = smoothstep(.13, .0, g + (h - .5)*.09 + (texture(tNoise, vP*3.).r - .5)*.12); if (gm > 0.){ vec3 lt = lin(texture(tMatC, vec3(vP.xz*.55, 10.)).rgb)*1.1; al = mix(al, lt, gm*.85); rough = mix(rough, .95, gm); }
+  float gm = smoothstep(.13, .0, g + (h - .5)*.09 + (texture(tNoise, vR*3.).r - .5)*.12); if (gm > 0.){ vec3 lt = lin(texture(tMatC, vec3(vR.xz*.55, 10.)).rgb)*1.1; al = mix(al, lt, gm*.85); rough = mix(rough, .95, gm); }
   ao *= mix(.55, 1., smoothstep(-.05, .35, g));
   nt.xy *= mix(.42, 1., smoothstep(0., .5, abs(dot(N0, uSun))));   // raking light: ridges shade each other, so the pattern softens instead of breaking up into black and white
-  Surf s; s.P = vP; s.V = V; s.N = normalize(normalize(vT)*nt.x + normalize(vB)*nt.y + N0*nt.z); s.albedo = al; s.trans = vec3(0.); s.rough = rough; s.ao = ao; s.spec = mix(.75, .22, smoothstep(.6, .85, m.z))*(1. - ms*.7);   // dry bark hardly shines
+  Surf s; s.P = vP; s.V = V; s.N = normalize(normalize(vT)*nt.x + normalize(vB)*nt.y + N0*nt.z); s.albedo = al; s.trans = vec3(0.); s.rough = rough; s.ao = ao; s.spec = mix(mix(.75, .22, smoothstep(.6, .85, m.z)), .9, wt)*(1. - ms*.7);   // dry bark hardly shines
   if (!gl_FrontFacing){ o = vec4(al*giAt(vP + N0*.85, N0)*.55, 1.); return; }
   o = shade(s, rnd1());
 }`;
@@ -214,6 +218,9 @@ void main(){
 #ifndef SHADOW
   float ph = aPiv.w*6.2832 + c.w*40., amp = uGust*(.5 + .5*sin(dot(base.xz, vec2(.11,.07)) - uTime*.5)) + .1, near = exp(-dot(base - uShake.xyz, base - uShake.xyz)*1.2);
   float fl = sin(uTime*(4.2 + 3.*aPiv.w) + ph)*.6 + sin(uTime*1.9 + ph*1.7) + near*abs(uShake.w)*26.*sin(uTime*19. + ph);
+#ifndef CARD
+  if (uWet.y > .02){ float t = uTime*.8 + c.w*17. + aPiv.w*5.3, k = floor(t), h = fract(sin(k*91.7 + c.w*43. + aPiv.w*77.)*4375.5); t = fract(t); fl += step(h, uWet.y*.5)*exp(-t*7.)*sin(t*46.)*4./(amp + .3); }   // a drop strikes: the leaf nods and springs back
+#endif
   p += n*length(p - aPiv.xyz)*fl*.11*amp;
 #endif
   if (kd == 13) sc *= uLeafy[13].x;
@@ -285,6 +292,7 @@ void main(){
 #endif
   s.rough = code > 2.5 && code < 3.5 ? .95 : code > 3.5 && code < 4.5 ? .34 : .5; s.ao = ao; s.spec = code > 2.5 && code < 3.5 ? .08 : .75;
   float sn = snowOn(vP, N)*(kd == 14 ? .4 : 1.); if (sn > 0.){ s.albedo = mix(s.albedo, SNOW, sn); s.trans *= 1. - sn; s.rough = mix(s.rough, .82, sn); s.ao = mix(s.ao, 1., sn); s.spec *= 1. - sn*.6; }
+  if (uWet.x > .01 && !(code > 2.5 && code < 3.5)){ float w = uWet.x*(1. - sn); s.albedo *= mix(1., kd == 14 ? .60 : .88, w); s.rough = mix(s.rough, .17, w*.75); s.spec = mix(s.spec, 1.1, w); }
   o = shade(s, r);
 }`;
 
@@ -329,6 +337,7 @@ void main(){
   // wet at the waterline; below it silt gathers, and the light that gets down there ripples and turns brown
   al *= mix(1., .48, wetb); if (up0 < 0.){ float dp = -up0; al = mix(al, vec3(.085,.066,.040)*(.55 + .9*texture(tNoise, q*2.3).r), smoothstep(.02, .7, dp + (n2 - .5)*.5)*.85); float c1 = texture(tNoise, vec3(xz*.85 + uTime*.05, uTime*.11)).r, c2 = texture(tNoise, vec3(xz.yx*1.15 - uTime*.04, .5 - uTime*.09)).g, ca = pow(clamp(1. - abs(c1 - c2)*3.2, 0., 1.), 5.); al *= exp(-dp*vec3(.75,.5,.85))*mix(1., .62 + 1.9*ca, smoothstep(.0, .12, dp)*smoothstep(1.8, .3, dp)); }
   vec3 N0 = normalize(vN); vec2 t = (nt.xy*2. - 1.)*1.1; Surf s; s.P = vP; s.V = V; s.N = normalize(N0 + vec3(t.x, 0., -t.y)); s.albedo = al; s.trans = vec3(0.); s.rough = mix(.9, .42, wetb*step(0., up0)); s.ao = mix(.5, 1., smoothstep(.05, .6, nt.b)); s.spec = .6;
+  if (uWet.x > .01){ float w = uWet.x*smoothstep(-.02, .02, up0)*mix(.7, 1., n2); s.albedo *= mix(1., mix(.52, .75, ms), w); s.rough = mix(s.rough, mix(.33, .7, ms), w); s.spec = mix(s.spec, .9, w*(1. - ms*.6)); al = s.albedo; }
   // snow: litter and moss still show through where it is thin; close by, single crystals catch the light
   if (uSnow > .01){ float sn = smoothstep(0., .22, uSnow*1.3 - .62 + (n2 - .5)*.95 + (n - .5)*.5 - (h - .5)*.55)*smoothstep(.02, .16, up0); vec3 nb = texture(tNoise, vP*5.).rgb*.6 + texture(tNoise, vP*17.).gbr*.4 - .5; s.albedo = mix(al, SNOW*(.93 + .14*texture(tNoise, vP*31.).a), sn); s.N = normalize(mix(s.N, N0 + vec3(nb.x, 0., nb.y)*.38, sn)); s.rough = mix(s.rough, .8, sn); s.ao = mix(s.ao, 1., sn); s.spec = mix(s.spec, .3, sn);
     if (dist < 5. && sn > .5){ vec2 c = floor(xz*420.), f = fract(sin(vec2(dot(c, vec2(127.1,311.7)), dot(c, vec2(269.5,183.3))))*43758.5453); if (f.x > .74){ vec3 H = normalize(uSun + V), cr = normalize(N0 + vec3(f.y - .5, 0., fract(f.y*57.) - .5)*1.7); float tw = smoothstep(.965, .995, dot(cr, H))*smoothstep(.42, .2, length(fract(xz*420.) - .5))*smoothstep(.0042, .0012, length(fwidth(xz)))*.8; s.N = normalize(mix(s.N, H, tw)); s.rough = mix(s.rough, .16, tw); s.spec = mix(s.spec, .8, tw); } } }
@@ -348,19 +357,20 @@ float cloud(vec3 d){ if (d.y < .02) return 0.; vec2 p = d.xz/(d.y + .12)*.9 + uT
 vec3 heaven(vec3 d){ return mix(skyCol(d, uSun), uCloud*(.75 + .5*pow(max(dot(d,uSun),0.), 4.)), cloud(d)); }`;
 export const SKY_FS = COMMON + SKYFN + CLOUDS + /* glsl */`
 in vec2 vUv; out vec4 o; uniform mat4 uIVP;
-uniform vec3 uTrue; // where the sun or the moon really stands
+uniform vec3 uTrue; uniform vec4 uMoonD; // where the sun really stands; the moon, and how clearly it shows
 vec4 h4(vec3 p){ vec4 q = fract(p.xyzx*vec4(.1031, .1030, .0973, .1099)); q += dot(q, q.wzxy + 33.33); return fract((q.xxyz + q.yzzw)*q.zywx); }
 vec3 stars(vec3 d, float px){ vec3 a = abs(d); float f = a.x > a.y && a.x > a.z ? 0. : a.y > a.z ? 1. : 2.; vec2 u = f < .5 ? d.yz/a.x : f < 1.5 ? d.xz/a.y : d.xy/a.z; f += 3.*step(0., f < .5 ? d.x : f < 1.5 ? d.y : d.z); vec3 s = vec3(0.);
   for (int l = 0; l < 2; l++){ float n = l == 0 ? 26. : 64.; vec2 q = u*n, c = floor(q); vec4 h = h4(vec3(c + 200., f*7. + float(l)*31. + 3.)); vec2 e = (q - c - .15 - .7*h.xy)/n; float m = l == 0 ? pow(h.z, 9.)*1.3 + .03 : pow(h.z, 5.)*.10 + .004, tw = 1. + .22*sin(uTime*(3. + 6.*h.x) + h.w*40.); s += mix(vec3(1.,.82,.62), vec3(.72,.85,1.2), h.w)*m*tw*exp(-dot(e, e)/(px*px)*1.6)*step(.45, fract(h.x*7.3)); }
   float band = exp(-pow(dot(d, vec3(.55,.42,-.72))*3.6, 2.)); s += vec3(.9,.95,1.1)*band*.011*smoothstep(.25, .75, texture(tNoise, d*1.1).r*.7 + texture(tNoise, d*3.1).g*.3); return s*smoothstep(0., .25, d.y); }
 void main(){ vec4 a = uIVP*vec4(vUv*2. - 1., 1., 1.); vec3 d = normalize(a.xyz/a.w - uCam), c = heaven(d); float px = max(length(fwidth(d))*.62, .0005), veil = 1. - cloud(d), disc = 0.;
-  if (uSkyP.w > .5){ vec3 x = normalize(cross(uTrue, vec3(0.,1.,0.))), y = cross(x, uTrue); vec2 m = vec2(dot(d, x), dot(d, y))/.0068; float r = length(m); disc = step(0., dot(d, uTrue))*smoothstep(1.06, .92, r); if (disc > 0.){ float sea = smoothstep(.42, .60, texture(tNoise, vec3(m*.16 + .3, .4)).r*.65 + texture(tNoise, vec3(m*.37 + .1, .7)).g*.35 - m.x*.06); c = mix(c, vec3(1.0,.95,.84)*mix(1.25, .62, sea)*sqrt(max(1. - r*r*.35, 0.)), disc*veil); } }
-  else c += uSunCol*24.*smoothstep(.99988, .99996, dot(d, uTrue))*veil;
+  if (uMoonD.w > .01){ vec3 x = normalize(cross(uMoonD.xyz, vec3(0.,1.,0.))), y = cross(x, uMoonD.xyz); vec2 m = vec2(dot(d, x), dot(d, y))/.0068; float r = length(m); disc = step(0., dot(d, uMoonD.xyz))*smoothstep(1.06, .92, r)*uMoonD.w; if (disc > 0.){ float sea = smoothstep(.42, .60, texture(tNoise, vec3(m*.16 + .3, .4)).r*.65 + texture(tNoise, vec3(m*.37 + .1, .7)).g*.35 - m.x*.06); c = mix(c, vec3(1.0,.95,.84)*mix(1.25, .62, sea)*sqrt(max(1. - r*r*.35, 0.)), disc*veil); } }
+  c += uSunCol*24.*(1. - uSkyP.w)*smoothstep(.99988, .99996, dot(d, uTrue))*veil;
   if (uSkyP.x > .004) c += stars(d, px)*uSkyP.x*veil*(1. - disc); o = vec4(c, 0.); }`;
 
 // ---- light baking -------------------------------------------------------------------------------------------------
 export const SUNVOX_FS = /* glsl */`precision highp float; precision highp sampler3D; in vec2 vUv; out vec4 o; uniform sampler3D tVox; uniform vec3 uGIo, uGIs, uSun; uniform float uZ;
 void main(){ vec3 p = vec3(vUv, uZ), st = uSun*uGIs*.8; float t = 0.; p += st*.5; for (int i = 0; i < 44; i++){ if (p.x<0.||p.y<0.||p.z<0.||p.x>1.||p.y>1.||p.z>1.) break; vec4 v = texture(tVox, p); t += (v.r*.5 + v.g*3.)*.8; p += st; } float T = exp(-t); o = vec4(T, T, T, 1.); }`;
+export const FOLD_FS = /* glsl */`precision highp float; precision highp sampler3D; in vec2 vUv; out vec4 o; uniform sampler3D tA, tB; uniform vec3 uA, uB; uniform float uZ; void main(){ vec3 p = vec3(vUv, uZ); o = vec4(textureLod(tA, p, 0.).rgb*uA + textureLod(tB, p, 0.).rgb*uB, 1.); }`;
 export const GI_FS = /* glsl */`precision highp float; precision highp sampler3D; in vec2 vUv; out vec4 o; uniform sampler3D tVox, tSunV, tPrev; uniform vec3 uGIo, uGIs, uSun, uSunCol; uniform float uZ, uOut, uBounce, uWater; uniform sampler2D tGround; uniform vec4 uGround; uniform vec3 uFloorA, uCrownA, uBank;` + SKYFN + /* glsl */`
 void main(){
   vec3 q0 = vec3(vUv, uZ), P = q0/uGIs + uGIo; P.y = max(P.y, max(texture(tGround, P.xz/uGround.x + .5).r, uWater) + .12); vec3 c0 = vec3(0.), c1 = vec3(0.); const int ND = 40;
@@ -388,8 +398,8 @@ vec3 wpos(vec2 uv){ float z = texture(tDepth, uv).r; vec4 a = uIVP*vec4(vec3(uv,
 void main(){
   vec2 uv0 = (floor(vUv*uRes.xy) + .5)*uRes.zw; vec3 P = wpos(uv0), D = P - uCam; float len = length(D); D /= len; float r = ign(gl_FragCoord.xy + 5.588238*mod(uFrame, 64.)), r2 = fract(r*13.7 + .23);
   // light shafts
-  float L = min(len, 46.), acc = 0., n = uSteps; float pt = 0.;
-  for (float i = 0.; i < n; i++){ float f = (i + r)/n; f *= f; float t = f*L, dt = t - pt; pt = t; vec3 w = uCam + D*t; vec3 s = (uShM*vec4(w, 1.)).xyz; float v = 1.; if (s.x > 0. && s.y > 0. && s.x < 1. && s.y < 1.) v = step(s.z - .0012, texture(tShadow, s.xy).r);
+  float L = min(len, 46.), acc = 0., n = uSunCol.g < .004 ? 0. : uSteps; float pt = 0.; bool late = fract(r*3.7 + .29) < uShMix;
+  for (float i = 0.; i < n; i++){ float f = (i + r)/n; f *= f; float t = f*L, dt = t - pt; pt = t; vec3 w = uCam + D*t; vec3 s = late ? (uShMB*vec4(w, 1.)).xyz : (uShM*vec4(w, 1.)).xyz; float v = 1.; if (s.x > 0. && s.y > 0. && s.x < 1. && s.y < 1.) v = step(s.z - .0012, late ? textureLod(tShadowB, s.xy, 0.).r : textureLod(tShadow, s.xy, 0.).r);
     float den = (.5 + 1.1*smoothstep(.35, .75, texture(tNoise, w*vec3(.05,.08,.05) + vec3(uTime*.006, 0., uTime*.004)).r))*exp(-max(w.y - 2., 0.)*.045); acc += v*dt*den*exp(-t*.012); }
   float mu = dot(D, uSun), g = .62, ph = (1. - g*g)/pow(1. + g*g - 2.*g*mu, 1.5)*.0796; 
   // ambient occlusion in small and large radius
@@ -403,12 +413,13 @@ float viewZ(float z){ return .013*2600./(2600. - z*(2600. - .013)); }
 vec3 world(vec2 uv, float z){ vec4 a = uIVP*vec4(vec3(uv, z)*2. - 1., 1.); return a.xyz/a.w; }
 vec3 haze(vec3 col, vec3 A, vec3 D, float d, float hg, float sky){
   float low = 0.; if (uAir.x > .0005){ float l = min(d, 400.), dy = D.y*l*.55; low = uAir.x*l*exp(-.55*max(A.y - uWater, 0.))*(abs(dy) < .002 ? 1. : (1. - exp(-max(dy, -18.)))/dy); if (low > .003) low *= .35 + 1.5*texture(tNoise, vec3((A.xz + D.xz*min(d*.6, 26.))*.03 + uTime*vec2(.004,.002), uTime*.006)).r; }   // pooled on the water
-  float mist = 1. - exp(-(min(d, 60.)*uFog*hg + max(d - 60., 0.)*.0011*(1. - sky) + low)); vec3 q = (A + D*min(d*.5, 14.) - uGIo)*uGIs, amb = texture(tGI0, clamp(q, 0., 1.)).rgb*.55, far = skyCol(normalize(vec3(D.x, max(D.y, .03), D.z)), uSun)*vec3(.62,.7,.74);
-  return mix(col, mix(amb, far, smoothstep(45., 260., d)), mist*mix(1., .35, step(.5, sky)*smoothstep(.0, .1, D.y))); }
+  float mist = 1. - exp(-(min(d, 60.)*uFog*hg + max(d - 60., 0.)*mix(.0011, .02, uAir.w*uAir.w)*(1. - sky) + low)); vec3 q = (A + D*min(d*.5, 14.) - uGIo)*uGIs, amb = texture(tGI0, clamp(q, 0., 1.)).rgb*.55, far = skyCol(normalize(vec3(D.x, max(D.y, .03), D.z)), uSun)*vec3(.62,.7,.74);
+  return mix(col, mix(amb, far, smoothstep(45., 260., d)), mist*mix(1., mix(.35, .95, uAir.w), step(.5, sky)*smoothstep(.0, .1, D.y))); }
 // Slope of the lake: a faint swell, small ripples where a breath of wind touches down, rings where something fell in.
 vec2 slope(vec2 p, float foot, out float lost){
   float air = smoothstep(.40, .74, texture(tNoise, vec3(p*.017 + uTime*vec2(.011,.006), .3)).r)*(.25 + uGust), ph = texture(tNoise, vec3(p*.06, uTime*.02)).g*9.; vec2 s = vec2(0.); lost = 0.;
   for (float i = 0.; i < WAVES; i++){ float L = .19*pow(1.57*7./WAVES, i), k = 6.2832/L, a = .55 + sin(i*2.4 + 1.)*1.35 + (ph - 4.5)*.05, amp = (i < 3.5 ? .030*air + .0012 : .0065 + .009*air); vec2 d = vec2(cos(a), sin(a)); float see = smoothstep(L*.6, L*.18, foot), w2 = texture(tNoise, vec3(p*.21/L*.25 + i*.37, i*.13)).b*7.; s += d*cos(dot(p, d)*k - sqrt(9.8*k + 7.4e-5*k*k*k)*uTime + ph + w2)*amp*see; lost += amp*(1. - see); }
+  if (uWet.y > .01){ lost += uWet.y*.012; for (int k = 0; k < 2; k++){ float cs = k == 0 ? .34 : .23; vec2 g = p/cs + float(k)*vec2(17.3, 9.1), c = floor(g); vec3 h = fract(sin(vec3(dot(c, vec2(127.1,311.7)), dot(c, vec2(269.5,183.3)), dot(c, vec2(419.2,371.9))) + float(k))*43758.5453); float t = uTime*1.25 + h.x, m = fract(t); vec2 j = fract(h.yz + floor(t)*vec2(.618,.382)); vec2 e = (g - c - .25 - .5*j)*cs; float r = length(e), w = r - m*.12; s += e/(r + .002)*sin(w*170.)*exp(-w*w*2600.)*(1. - m)*(1. - m)*.42*step(fract(h.x*7.7 + j.x), uWet.y*.85)*smoothstep(.075, .015, foot); } }   // rings where drops fall
   s += (texture(tNoise, vec3(p*.9 + uTime*vec2(.05,.03), uTime*.07)).rg - .5)*(.012 + .05*air)*smoothstep(.5, .1, foot);
   for (int i = 0; i < 6; i++){ vec4 q = uRipple[i]; float t = uTime - q.z; if (q.w > 0. && t < 7.){ vec2 e = p - q.xy; float r = length(e), c = r - t*.42, w = .05 + t*.045; s += e/(r + .01)*sin(c*mix(60., 30., clamp(t*.3, 0., 1.)))*exp(-c*c/(w*w))*q.w*exp(-t*.55)*smoothstep(.12, .03, foot); } }
   return s;
@@ -425,7 +436,7 @@ vec4 mirror(vec3 Q, vec3 R, float r){
     st *= GROWTH; t += st; }
   return vec4(0.); }
 void main(){
-  vec4 c = texture(tColor, vUv); float mov = step(1.5, c.a); c.a -= 2.*mov; float z = texture(tDepth, vUv).r; vec3 P = world(vUv, z), D = P - uCam; float len = length(D); D /= len;
+  vec4 c = texture(tColor, vUv); float mov = step(1.5, c.a); c.a = mod(c.a, 2.); float z = texture(tDepth, vUv).r; vec3 P = world(vUv, z), D = P - uCam; float len = length(D); D /= len;
   // depth-aware upsample of the half-size buffer
   vec2 hs = vec2(textureSize(tHalf, 0)), p = vUv*hs - .5, b = floor(p), f = p - b; vec3 s = vec3(0.); float w = 0.;
   for (int i = 0; i < 4; i++){ ivec2 k = ivec2(i & 1, i >> 1); vec3 h = texelFetch(tHalf, clamp(ivec2(b) + k, ivec2(0), ivec2(hs) - 1), 0).rgb; float q = (k.x == 1 ? f.x : 1. - f.x)*(k.y == 1 ? f.y : 1. - f.y)/(.002 + abs(h.z - min(len, 900.))/min(len, 900.)); s += h*q; w += q; } s /= w;
@@ -446,7 +457,7 @@ void main(){
   col = haze(col, uCam, D, min(len, 1400.), exp(-max(.5*(uCam.y + min(P.y, uCam.y + 60.)) - 6., 0.)*.07), sky) + uSunCol*vec3(1.,.93,.76)*s.x*.0115*mix(.42, 1., smoothstep(.08, .55, uSun.y))*(1. - .5*uNight);   // a low sun shines through more air: less of the glare is left
   o = vec4(min(col, vec3(400.)), 1. - mov);
 }`;
-export const TAA_FS = /* glsl */`precision highp float; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform sampler2D tCur, tHist, tDepth; uniform mat4 uIVP, uPVP; uniform vec4 uRes, uOut; uniform vec2 uJit; uniform float uReset, uWater; uniform vec3 uCam;
+export const TAA_FS = /* glsl */`precision highp float; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform sampler2D tCur, tHist, tDepth; uniform mat4 uIVP, uPVP; uniform vec4 uRes, uOut; uniform vec2 uJit; uniform float uReset, uWater; uniform vec3 uCam, uSway; uniform vec4 uShake;
 vec3 toY(vec3 c){ c = c/(1. + max(c.r, max(c.g, c.b))); return vec3(dot(c, vec3(.25,.5,.25)), dot(c, vec3(.5,0.,-.5)), dot(c, vec3(-.25,.5,-.25))); }
 vec3 toC(vec3 y){ vec3 c = vec3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z); return c/max(1. - max(c.r, max(c.g, c.b)), .002); }
 vec4 hist(vec2 uv){ // sharp bicubic history
@@ -461,6 +472,7 @@ void main(){
   vec3 cur = sum/ws; vec2 g = vec2(gx.x, gy.x); float gl = length(g), k = clamp(gl/(2.*(hi.x - lo.x) + .02), 0., 1.); g = gl > 1e-4 ? g/gl : vec2(1., 0.); vec3 sf = vec3(0.); float sw = 0.;
   for (int i = 0; i < 9; i++){ vec2 d = c + vec2(i % 3 - 1, i/3 - 1) + .5 - rp; float u = dot(d, g), v = d.x*g.y - d.y*g.x, w = max(0., 1. - u*u*mix(.42, .62, k) - v*v*mix(.42, .17, k)); w *= w; sf += S[i]*w; sw += w; } sf /= sw + 1e-5; vec3 sg = sqrt(max(m2 - m1*m1, 0.));
   vec4 a = uIVP*vec4(vec3(vUv, zn)*2. - 1., 1.); a.xyz /= a.w; if (a.y < uWater && uCam.y > uWater) a.xyz = uCam + (a.xyz - uCam)*(uCam.y - uWater)/(uCam.y - a.y);   // the lake moves as its surface, not as its bed
+  a.xyz -= uSway*smoothstep(1.3, .25, distance(a.xyz, uShake.xyz));   // the branch we sit on has moved since the last frame, and we with it
   vec4 pr = uPVP*vec4(a.xyz, 1.); vec2 pu = pr.xy/pr.w*.5 + .5; float mv = length((pu - vUv)*uOut.xy);
   if (uReset > .5 || pu.x < 0. || pu.y < 0. || pu.x > 1. || pu.y > 1.){ o = vec4(toC(sf), 1.); return; }
   vec3 h = toY(max(hist(pu).rgb, 0.)); vec3 e = sg*mix(1.9, 1.15, clamp(mv*.12, 0., 1.)) + .002, mn = m1 - e, mxx = m1 + e; vec3 hc = clamp(h, mn, mxx);
@@ -470,7 +482,7 @@ void main(){
 export const DOWN_FS = /* glsl */`precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D t; uniform vec2 uPx; uniform float uFirst; void main(){ vec3 c = vec3(0.); float w = 0.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ vec3 s = texture(t, vUv + vec2(x,y)*uPx).rgb; float k = (x == 0 ? 2. : 1.)*(y == 0 ? 2. : 1.); if (uFirst > .5) k /= 1. + max(s.r, max(s.g, s.b))*.25; c += s*k; w += k; } o = vec4(c/w, 1.); }`;
 export const UP_FS = /* glsl */`precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D t, tB; uniform vec2 uPx; uniform float uK; void main(){ vec3 c = vec3(0.); for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) c += texture(t, vUv + vec2(x,y)*uPx).rgb*(x == 0 ? 2. : 1.)*(y == 0 ? 2. : 1.)/16.; o = vec4(mix(texture(tB, vUv).rgb, c, uK), 1.); }`;
 export const EXPO_FS = /* glsl */`precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D t, tPrev; uniform float uDt, uReset; void main(){ float s = 0., w = 0.; for (int y = 0; y < 12; y++) for (int x = 0; x < 12; x++){ vec2 u = (vec2(x,y) + .5)/12.; float k = 1. - .75*length(u - .5); vec3 c = texture(t, u).rgb; s += log(min(dot(c, vec3(.25,.65,.1)), .9) + .006)*k; w += k; } float L = s/w, P = texture(tPrev, vec2(.5)).r; o = vec4(uReset > .5 ? L : mix(P, L, 1. - exp(-uDt*1.5)), 0., 0., 1.); }`;
-export const FINAL_FS = /* glsl */`precision highp float; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform sampler2D t, tBloom, tExpo; uniform vec4 uRes; uniform float uFrame, uFade, uExp, uBlur, uNight;
+export const FINAL_FS = /* glsl */`precision highp float; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform sampler2D t, tBloom, tExpo; uniform vec4 uRes; uniform float uFrame, uFade, uExp, uBlur, uNight, uDim;
 vec3 agx(vec3 c){ // photographic tone curve (AgX, Troy Sobotka; polynomial fit by Benjamin Wrensch)
   c = mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104)*c;
   c = clamp((log2(max(c, 1e-10)) + 12.47393)/16.5, 0., 1.); vec3 x2 = c*c, x4 = x2*x2; c = 15.5*x4*x2 - 40.14*x4*c + 31.96*x4 - 6.868*x2*c + .4298*x2 + .1191*c - .00232;
@@ -479,7 +491,7 @@ vec3 agx(vec3 c){ // photographic tone curve (AgX, Troy Sobotka; polynomial fit 
 void main(){
   vec2 px = uRes.zw; vec3 c = texture(t, vUv).rgb; vec3 n = texture(t, vUv + vec2(0.,px.y)).rgb, s = texture(t, vUv - vec2(0.,px.y)).rgb, e = texture(t, vUv + vec2(px.x,0.)).rgb, w = texture(t, vUv - vec2(px.x,0.)).rgb;
   vec3 mn = min(c, min(min(n,s),min(e,w))), mx = max(c, max(max(n,s),max(e,w))); vec3 am = sqrt(clamp(min(mn, 1. - min(mx/(1.+mx),vec3(1.)))/(mx + 1e-4), 0., 1.))*-.11; c = max((c + (n+s+e+w)*am)/(1. + 4.*am), 0.);
-  c = mix(c, texture(tBloom, vUv).rgb, .075); float ev = clamp(texture(tExpo, vec2(.5)).r, -3.6 - .8*uNight, 2.6); c *= uExp*.30/exp(ev*.74);
+  c = mix(c, texture(tBloom, vUv).rgb, .075); float ev = clamp(texture(tExpo, vec2(.5)).r, -3.6 - .8*uDim, 2.6); c *= uExp*.30/exp(ev*.74);
   vec2 q = vUv - .5; c *= 1. - dot(q,q)*.62; if (uNight > 0.){ float l = dot(c, vec3(.2,.6,.2)); c = mix(c, l*vec3(.66,.92,1.42), uNight*mix(.55, .80, smoothstep(.75, .05, l))*(1. - .95*smoothstep(1.1, 3., max(c.r, c.g)))); }   // eyes in the dark: little colour, a little blue
   c = agx(c*vec3(1.03,1.,.965)); c = mix(c, c*c*(3. - 2.*c), .42);
   float g = fract(52.9829189*fract(dot(gl_FragCoord.xy + 7.13*mod(uFrame, 61.), vec2(.06711056,.00583715)))); c += (g - .5)*(1.6/255. + .012*(1. - dot(c, vec3(.33)))); o = vec4(c*uFade, 1.);
@@ -488,13 +500,13 @@ void main(){
 // ---- the forest beyond -------------------------------------------------------------------------------------------
 // Each distant tree is a photograph of one of the near trees, taken at load from several sides under the real sun.
 export const BILL_VS = COMMON + /* glsl */`
-in vec2 position; in vec4 aPos; in vec4 aInf; uniform vec4 uDim[16]; uniform float uViews; out vec3 vUV; out vec3 vP; out vec2 vR; flat out float vT;
+in vec2 position; in vec4 aPos; in vec4 aInf; uniform vec4 uDim[16]; uniform float uViews; uniform vec3 uPhD[LAYERS]; out vec3 vUV; out vec3 vP; out vec2 vR; flat out float vT; flat out vec3 vK;
 void main(){ vec3 to = uCam - aPos.xyz; to.y = 0.; to = normalize(to); vec3 right = vec3(to.z, 0., -to.x); float a = atan(to.z, to.x)/6.2831853*uViews, v = floor(a + .5); v = mod(v + uViews, uViews);
   vec4 d = uDim[int(aInf.x)]; vec3 t3 = normalize(uCam - aPos.xyz - vec3(0., d.y*.5, 0.)), up = normalize(mix(vec3(0.,1.,0.), cross(t3, right), .22*step(0., t3.y))); vec3 P = aPos.xyz + (right*position.x*d.x + up*((position.y*.5 + .5)*d.y - .6))*aPos.w; P += vec3(sin(uTime*.7 + aInf.z*40.), 0., cos(uTime*.6 + aInf.z*31.))*.10*uGust*(position.y*.5 + .5);
-  vUV = vec3(position*.5 + .5, aInf.x*uViews + v); vP = P; vR = vec2(position.x*sign(aInf.y), position.y); vT = aInf.z; gl_Position = uVP*vec4(P, 1.); }`;
+  vUV = vec3(position*.5 + .5, aInf.x*uViews + v); vK = uPhD[int(vUV.z + .5)]; vP = P; vR = vec2(position.x*sign(aInf.y), position.y); vT = aInf.z; gl_Position = uVP*vec4(P, 1.); }`;
 export const BILL_FS = COMMON + /* glsl */`
-in vec3 vUV; in vec3 vP; in vec2 vR; flat in float vT; out vec4 o; uniform sampler2DArray tTrees;
-void main(){ vec4 c = texture(tTrees, vUV); float mp = max(0., log2(fwidth(vUV.y)*float(textureSize(tTrees, 0).y))); if (c.a*(1.25 + mp*.7) < .38 + .2*ign(gl_FragCoord.xy + 5.588238*mod(uFrame, 64.))) discard; vec3 k = c.rgb/max(c.a, .02); k *= k*uPhK; k *= mix(vec3(.82,.92,.9), vec3(1.12,1.05,.92), vT); o = vec4(k, .4); }`;
+in vec3 vUV; in vec3 vP; in vec2 vR; flat in float vT; flat in vec3 vK; out vec4 o; uniform sampler2DArray tTrees;
+void main(){ vec4 c = texture(tTrees, vUV); float mp = max(0., log2(fwidth(vUV.y)*float(textureSize(tTrees, 0).y))); if (c.a*(1.25 + mp*.7) < .38 + .2*ign(gl_FragCoord.xy + 5.588238*mod(uFrame, 64.))) discard; vec3 k = c.rgb/max(c.a, .02); k *= k*vK; k *= mix(vec3(.82,.92,.9), vec3(1.12,1.05,.92), vT); o = vec4(k, .4); }`;
 const BANK = /* glsl */`
 float bank(float a){ return 106. + 9.*sin(2.*a + .7) + 6.*sin(3.*a + 2.1) + 3.5*sin(7.*a); }   // the same line as farShore() in field.js
 `;
@@ -520,7 +532,7 @@ void main(){ float id = float(gl_InstanceID); vec4 h = h4(id*1.37 + 2.), g = h4(
   if (id < MIDGE && uAir.y < .4){ gl_Position = vec4(2., 2., 2., 1.); vQ = position; vL = vK = 0.; return; }   // midges only when it is warm
   if (id < MIDGE){ float s = floor(id/26.); vec4 c = h4(s*7.7 + 3.); vec3 C = vec3((c.x - .5)*34., 0., (c.y - .5)*34.); if (s > 2.5) C.xz = 36.*vec2(cos(c.x*6.28), sin(c.x*6.28)); C.y = max(groundAt(C.xz).x, uWater) + .7 + c.z*2.2; float t = uTime*(1.5 + h.x*2.2) + h.y*50.; C += vec3(sin(uTime*.23 + s), sin(uTime*.31 + s*2.)*.4, cos(uTime*.19 + s))*.35; P = C + vec3(sin(t*1.3 + h.z*9.)*.32 + sin(t*4.7)*.06, sin(t*1.9 + h.w*9.)*.42 + cos(t*6.1)*.05, cos(t*1.1 + g.x*9.)*.32 + sin(t*5.3)*.06); sz = .0022; k = 1.; }
   else { float B = id < MIDGE + 260. ? 3. : 13.; vec3 dr = vec3(uTime*.05, sin(uTime*.2 + h.w*6.)*.12 - uTime*(.012 + .11*uAir.z), uTime*.03)*(.5 + h.w) + vec3(sin(uTime*.4 + h.x*40.), sin(uTime*.3 + h.y*40.), cos(uTime*.35 + h.z*40.))*.16; P = uCam + (fract(h.xyz + dr/B - uCam/B) - .5)*B; sz = mix(.0006, .0018, g.x*g.x)*(1. + .7*uAir.z); if (B > 5.) sz *= 1.7; float e = length(P - uCam); k = 0.; sz *= smoothstep(B*.5, B*.36, e); }
-  float d = distance(P, uCam); vec3 s = (uShM*vec4(P, 1.)).xyz; vL = (s.x > 0. && s.y > 0. && s.x < 1. && s.y < 1.) ? step(s.z - .0004, textureLod(tShadow, s.xy, 0.).r) : 0.; float mu = max(dot(normalize(P - uCam), uSun), 0.); vL *= .25 + 1.9*pow(mu, 5.); vL += k*.03; vL += vL*1.4*uAir.z + .035*uAir.z;   // on cold days, powder sifting down from the branches
+  float d = distance(P, uCam); bool late = h.x < uShMix; vec3 s = late ? (uShMB*vec4(P, 1.)).xyz : (uShM*vec4(P, 1.)).xyz; vL = (s.x > 0. && s.y > 0. && s.x < 1. && s.y < 1.) ? step(s.z - .0004, late ? textureLod(tShadowB, s.xy, 0.).r : textureLod(tShadow, s.xy, 0.).r) : 0.; float mu = max(dot(normalize(P - uCam), uSun), 0.); vL *= .25 + 1.9*pow(mu, 5.); vL += k*.03; vL += vL*1.4*uAir.z + .035*uAir.z;   // on cold days, powder sifting down from the branches
   vec4 c = uVP*vec4(P, 1.); float px = sz/max(d, .05)*uPx.y, q = max(px, .85); vL *= min(1., px*px/(q*q)*1.6)*smoothstep(.06, .2, d); c.xy += position*q*2./uRes2*c.w; vQ = position; vK = k; gl_Position = c; }`;
 export const MOTE_FS = COMMON + /* glsl */`in vec2 vQ; in float vL; flat in float vK; out vec4 o; void main(){ float a = exp(-dot(vQ, vQ)*2.6)*vL; if (a < .003) discard; o = vec4(uSunCol*vec3(1.,.92,.7)*a*.22, 0.); }`;
 // A few leaves are always on their way down
@@ -554,3 +566,57 @@ void main(){ float id = float(gl_InstanceID); vec4 h = h4(id*3.71 + 5.), g = h4(
   float d = distance(P, uCam), on = smoothstep(-.75, -.45, sin(uTime*(.21 + .15*g.w) + h.x*40.))*smoothstep(B*.5, B*.4, distance(c, uCam.xz))*step(uWater + .1, y);
   vec4 q = uVP*vec4(P, 1.); float px = .0035/max(d, .1)*uPx.y, s = max(px, 1.5); vL = on*(min(1., px*px/(s*s)*1.5) + .55/(1. + d*.03))*smoothstep(.1, .4, d); vQ = position; q.xy += position*s*7./uRes2*q.w; gl_Position = q; }`;
 export const GLOW_FS = COMMON + /* glsl */`in vec2 vQ; in float vL; out vec4 o; void main(){ float r = dot(vQ, vQ), a = (exp(-r*42.)*3.4 + exp(-r*7.)*.07*(1. - r*.5))*vL; if (a < .002) discard; o = vec4(vec3(.52,1.,.12)*a*1.5, 0.); }`;
+
+// Rain: drops drawn as the short streaks an eye sees, fewer under the crowns, and the small burst where one lands. Snow: flakes
+// that sink and drift. Both thin out where the volumes say that little of the sky is seen.
+export const RAIN_VS = COMMON + /* glsl */`
+in vec2 position; uniform vec2 uPx, uRes2; uniform float uN, uOpen; out vec2 vQ; out vec3 vC; flat out float vS; flat out float vA; flat out float vW;
+vec4 h4(float n){ return fract(sin(vec4(n, n + 71.3, n + 17.9, n + 133.7)*vec4(12.9898, 78.233, 37.719, 4.581))*43758.5453); }
+vec3 gi(vec3 P){ return textureLod(tGI0, clamp((P - uGIo)*uGIs, 0., 1.), 0.).rgb; }
+void main(){
+  float id = float(gl_InstanceID); vec4 h = h4(id*1.71 + 3.), g = h4(id*2.37 + 7.); vQ = position; vS = vA = vW = 0.; vC = vec3(0.); gl_Position = vec4(2., 2., 2., 1.); vec3 P, fw = vec3(uVP[0].w, uVP[1].w, uVP[2].w), C;   // the drops fill a box in front of the eyes
+  if (uWet.z > uWet.y){
+    float B = h.w < .5 ? 2.6 : 8., v = mix(.55, 1.05, g.x); vec3 dr = vec3(uTime*(.18 + .3*uGust), -uTime*v, uTime*.12) + vec3(sin(uTime*(.7 + g.y) + g.z*40.), 0., cos(uTime*(.6 + g.x) + g.w*40.))*.16; C = uCam + fw*B*.44; P = C + (fract(h.xyz + dr/B - C/B) - .5)*B; vec3 ed = abs(P - C)*2./B; float rim = smoothstep(1., .85, max(ed.x, max(ed.y, ed.z)));
+    vec3 c = gi(P); float e = length(P - uCam), open = smoothstep(.06, .6, dot(c, vec3(.3,.6,.1))/uOpen); if (h.w*1.7 - floor(h.w*1.7) > mix(.25, 1., open)) return;
+    float px = mix(.0035, .0085, g.w*g.w)/max(e, .05)*uPx.y, q = max(px, .9); vS = 2.; vW = q; vA = min(1., px/q*1.5)*smoothstep(.12, .35, e)*rim; vC = c*2.3 + uSunCol*.05; vec4 a = uVP*vec4(P, 1.); a.xy += position*q/uRes2*2.*a.w; gl_Position = a; return;
+  }
+  if (id < uN*.74){
+    float B = h.w < .5 ? 3. : 9., v = mix(5.2, 7.4, g.x); vec3 lean = vec3(.10, 0., .06)*(uGust + .2), dr = (lean - vec3(0.,1.,0.))*uTime*v; C = uCam + fw*B*.44; P = C + (fract(h.xyz + dr/B - C/B) - .5)*B;
+    vec3 c = gi(P); float e = length(P - uCam), open = smoothstep(.06, .7, dot(c, vec3(.3,.6,.1))/uOpen); if (g.y > uWet.y*mix(.16, 1., open)) return;
+    vec3 ax = normalize(lean - vec3(0.,1.,0.)), sd = normalize(cross(ax, P - uCam)); float px = .0018/max(e, .1)*uPx.y, q = max(px, .62), L = v*.018; if (P.y < uWater + .05) return; vec4 a = uVP*vec4(P + ax*L*.5*position.y + sd*(q*e/uPx.y)*position.x, 1.); vS = 1.; vW = q; vA = min(1., px/q*1.4)*smoothstep(.15, .5, e); vC = c*1.8; gl_Position = a; return;
+  }
+  // where drops land around us
+  float t = uTime*(1.9 + g.x) + h.x*9., n = floor(t), k = fract(t); vec4 w = h4(id*.73 + n*3.17); vec2 c = uCam.xz + (w.xy - .5)*7.; float y = groundAt(c).x; if (y < uWater + .01) return; P = vec3(c.x, y + .006 + .010*k*(1. - k)*4., c.y);
+  vec3 b = gi(P + vec3(0., .5, 0.)); float open = smoothstep(.06, .7, dot(b, vec3(.3,.6,.1))/uOpen), e = length(P - uCam); if (w.z > uWet.y*mix(.25, 1., open) || k > .5) return;
+  float px = mix(.004, .013, k*2.)/max(e, .05)*uPx.y; if (px < .8) return; vS = 3.; vW = px; vA = (1. - k*2.)*smoothstep(4., 2.5, e)*smoothstep(.05, .2, e); vC = b*1.7; vec4 a = uVP*vec4(P, 1.); a.xy += position*px/uRes2*2.*a.w; gl_Position = a; }`;
+export const RAIN_FS = COMMON + /* glsl */`in vec2 vQ; in vec3 vC; flat in float vS; flat in float vA; flat in float vW; out vec4 o; void main(){ float r = length(vQ), a = vS < 1.5 ? exp(-vQ.x*vQ.x*1.2)*smoothstep(1., .6, abs(vQ.y)) : vS < 2.5 ? smoothstep(1., .5, r) : smoothstep(1., .8, r)*(.25 + .75*smoothstep(.45, .8, r)); a = mix(1., a, smoothstep(1.1, 2.6, vW)); if (a*vA < ign(gl_FragCoord.xy + 5.588238*mod(uFrame, 64.))*.7 + .06) discard; o = vec4(vC, 2.9); }`;   // solid or not at all, pixel by pixel; the frames blend it
+
+// ---- footprints -------------------------------------------------------------------------------------------------------
+export const TRACK_VS = COMMON + MATFN + /* glsl */`
+in vec2 position; in vec4 aP; in vec4 aN; in vec4 aK; uniform float uFallen; out vec3 vP; out vec3 vR; out vec3 vN; out vec3 vT; out vec2 vQ; flat out vec3 vK;
+void main(){
+  float dist = distance(aP.xyz, uCam), deep = aK.y*(1. - smoothstep(0., 1., uFallen - aK.x))*smoothstep(.3, .75, uSnow); vK = vec3(mod(aK.z, 2.), deep, aK.z < 1.5 ? 1. : -1.);
+  if (deep < .04 || dist > 34.){ gl_Position = vec4(2., 2., 2., 1.); vP = vR = aP.xyz; vN = aN.xyz; vT = vN; vQ = vec2(0.); return; }
+  vec3 N = aN.xyz, T = vec3(sin(aP.w), 0., cos(aP.w)); T = normalize(T - N*dot(T, N)); vec3 B = cross(T, N), P = aP.xyz + (B*position.x + T*position.y)*.032;
+  if (aN.w < .5){ // on the ground: every corner lies on the snow as it is drawn there
+    vec4 g = groundAt(P.xz); P.y = g.x; float d2 = distance(P.xz, uCam.xz), fade = d2 < 2.2 ? smoothstep(2.1, 1.26, d2) : smoothstep(6., 3.6, d2), mip = log2(max(distance(P, uCam)*3., 1.)), l = textureLod(tMatD, vec3(P.xz*.55, 10.), mip).b, s = textureLod(tMatD, vec3(P.xz*.48 + .3, 11.), mip).b, n = texture(tNoise, P*vec3(.13,.1,.13)).r;
+    vec3 q = P; P.y += ((mix(l, s, smoothstep(.45,.55,n)) - .5)*.045 + (textureLod(tNoise, q*2.7, 0.).g - .5)*.05)*fade*(1. - .65*uSnow) + uSnow*.014*smoothstep(.2, 1.1, distance(q, uCam)); N = normalize(vec3(g.y, 1., g.z)); vR = P; }
+  else { float r = aN.w - 1.; P -= N*position.x*position.x*.0005/max(r, .05); vR = P; P.y += uSnow*.018*smoothstep(.35, .95, N.y)*(.4 + texture(tNoise, P*3.1).g)*smoothstep(.2, 1.1, dist); P += wind(P, aK.w); }
+  P += N*.0015; vP = P; vN = N; vT = normalize(T - N*dot(T, N)); vQ = position; gl_Position = uVP*vec4(P, 1.); float w = gl_Position.w, k = min(.004 + w*.012, .06); gl_Position.z -= .032*k/max(w - k, .012);   // lies just above the snow it is pressed into
+}`;
+export const TRACK_FS = COMMON + LIGHT + /* glsl */`
+in vec3 vP; in vec3 vR; in vec3 vN; in vec3 vT; in vec2 vQ; flat in vec3 vK; out vec4 o; uniform sampler2D tPrint;
+float hollow(vec2 q, float lod){ if (max(abs(q.x), abs(q.y)) > .985) return 0.; return (textureLod(tPrint, vec2((q.x*vK.z*.5 + .5 + vK.x)*.5, q.y*.5 + .5), lod).r - .2)*1.25; }
+void main(){
+  vec3 V = uCam - vP; float dist = length(V); V /= dist; vec3 N0 = normalize(vN), T = normalize(vT - N0*dot(vT, N0)), B = cross(T, N0); float px = length(fwidth(vQ))*32., lod = clamp(log2(max(px, .5)), 0., 4.) + (1. - vK.y)*1.5, D = .40*vK.y;   // in half widths of the patch: 13 mm at most
+  // look down into the hollow: walk along the line of sight until it meets the snow
+  vec3 v = vec3(dot(V, B), dot(V, T), max(dot(V, N0), .30)); vec2 st = -v.xy/v.z*D, q = vQ; float h = hollow(q, lod), z = 0.; int n = dist < 1.6 ? 10 : 4; float dz = 1./float(n), j = rnd1();
+  if (dist < 7.) for (int i = 0; i < n; i++){ float z1 = z + dz*(i == 0 ? .4 + .6*j : 1.); vec2 q1 = vQ + st*z1; float h1 = hollow(q1, lod); if (h1 <= z1){ float a = h - z, b = z1 - h1, t = a/max(a + b, 1e-4); q = mix(vQ + st*z, q1, clamp(t, 0., 1.)); z = mix(z, z1, clamp(t, 0., 1.)); break; } z = z1; h = h1; q = q1; }
+  float e = .035 + .02*lod; h = hollow(q, lod); vec2 g = vec2(hollow(q + vec2(e, 0.), lod) - hollow(q - vec2(e, 0.), lod), hollow(q + vec2(0., e), lod) - hollow(q - vec2(0., e), lod))/(2.*e)*D;
+  float seen = max(abs(h)*2.4, length(g)*3.); if (seen < .03 + .4*ign(gl_FragCoord.xy + 5.588238*mod(uFrame, 64.)) || max(abs(vQ.x), abs(vQ.y)) > .97) discard;
+  float below = max(h, 0.), sn = smoothstep(1.1, .55, uSnow); vec3 nb = texture(tNoise, vR*5.).rgb*.6 + texture(tNoise, vR*17.).gbr*.4 - .5;
+  Surf s; s.P = vP - N0*below*D*.032; s.V = V; s.N = normalize(N0 + B*g.x + T*g.y + vec3(nb.x, 0., nb.y)*.38); s.albedo = mix(SNOW*(.93 + .14*texture(tNoise, vR*31.).a), vec3(.075,.055,.038), sn*smoothstep(.55, .95, below)); s.trans = vec3(0.); s.rough = .8; s.spec = .3;
+  // the walls keep part of the sky out, and a low sun does not reach the bottom
+  s.ao = 1. - .62*smoothstep(0., 1., below)*min(1., vK.y*1.2); vec3 l = vec3(dot(uSun, B), dot(uSun, T), dot(uSun, N0)); float sh = 1.; if (l.z > .02 && dist < 9.){ vec2 sl = l.xy/max(l.z, .08)*D; float z0 = below; for (int i = 1; i <= 5; i++){ float t = float(i)*.2*(z0 + .12); sh = min(sh, 1. - smoothstep(.02, .16, (z0 - t) - hollow(q + sl*t, lod))); } }
+  vec4 c = shade(s, rnd1()); vec3 lit = uSunCol*max(dot(s.N, uSun), 0.)*s.albedo/3.14159*sunAt(vP, N0, rnd1()); c.rgb = max(c.rgb - lit*(1. - sh), c.rgb*.25); o = c;
+}`;

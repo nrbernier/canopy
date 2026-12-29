@@ -43,26 +43,56 @@ function scatter(e, daz, sel) { // sky in the direction at height e, turned daz 
 }
 // Small picture of the sky, across: from opposite the sun to under it; up: from horizon to zenith.
 export const SW = 32, SH = 24;
-function skyMap(sel) { const o = new Float32Array(SW * SH * 3); for (let j = 0; j < SH; j++) for (let i = 0; i < SW; i++) { const c = scatter(((j / (SH - 1)) ** 2) * Math.PI / 2 + .004, Math.acos(clamp(i / (SW - 1) * 2 - 1, -1, 1)), sel); o.set(c, (j * SW + i) * 3); } return o; }
+export function skyRow(o, j, sel) { for (let i = 0; i < SW; i++) o.set(scatter(((j / (SH - 1)) ** 2) * Math.PI / 2 + .004, Math.acos(clamp(i / (SW - 1) * 2 - 1, -1, 1)), sel), (j * SW + i) * 3); }   // one row at a time, so that it can be spread over many frames
+function skyMap(sel) { const o = new Float32Array(SW * SH * 3); for (let j = 0; j < SH; j++) skyRow(o, j, sel); return o; }
 const LUM = (c) => c[0] * .3 + c[1] * .6 + c[2] * .1, meanOf = (m, j0 = 0, j1 = SH) => { const s = [0, 0, 0]; let w = 0; for (let j = j0; j < j1; j++) for (let i = 0; i < SW; i++) { const q = Math.cos(((j / (SH - 1)) ** 2) * Math.PI / 2) * (j + .5); w += q; for (let k = 0; k < 3; k++) s[k] += m[(j * SW + i) * 3 + k] * q; } return s.map(x => x / w); };
 const rich = (m, k) => { for (let i = 0; i < m.length; i += 3) { const l = LUM([m[i], m[i + 1], m[i + 2]]); for (let c = 0; c < 3; c++) m[i + c] = Math.max(l * .06, l + (m[i + c] - l) * k); } return m; };
 let ref = null; const base = () => { if (ref) return ref; const e = 53 * RAD, m = skyMap(e), a = meanOf(m, 6, 14), want = [1.62, 2.12, 2.75]; ref = { gain: a.map((x, k) => Math.pow(want[k] / x, .35) * Math.pow(LUM(want) / LUM(a), .65)), T: thru(RG + .5, Math.sin(e)), mean: 0 }; ref.mean = LUM(meanOf(compose(new Float32Array(m.length), 53))); return ref; };
 // by day the clearing keeps the sky it was composed with; the lower the sun, the more the model speaks
 function compose(sky, se) { const high = smooth(16, 46, se); if (high > 0) for (let j = 0; j < SH; j++) { const y = Math.pow(Math.sin(((j / (SH - 1)) ** 2) * Math.PI / 2), .42); for (let i = 0; i < SW; i++) for (let k = 0; k < 3; k++) { const o = (j * SW + i) * 3 + k; sky[o] = lerp(sky[o], 2.3 * lerp([1.05, 1.2, 1.35][k], [.20, .42, .92][k], y), high); } } return sky; }
 
-export function lightAt(day, hour) {
+// height of whatever lights the sky: the sun while its afterglow holds, then the moon
+export const source = (day, hour) => { const s = sunAt(day, hour)[0]; return s / RAD < -5.5 ? Math.max(moonAt(day, hour)[0], -12 * RAD) : s; };
+// Where the light comes from. Between the last sunlight and the first moonlight neither casts a shadow; there it changes hands.
+// It never comes in lower than 6.5 degrees: below that the far bank would shut it out of the clearing altogether.
+function aim(o, day, hour) {
+  const S = sunAt(day, hour), M = moonAt(day, hour), se = S[0] / RAD, me = M[0] / RAD, moon = se < -2; return Object.assign(o, { sun: dir(moon ? M : S, 6.5 * RAD), true: dir(S, -.3), moonDir: dir(M, -.3), moonSeen: smooth(1, -5, se) * smooth(-2, 1, me), moon, sunHeight: se, moonHeight: me, lum: LUM(o.sunCol) });
+}
+export function lightAt(day, hour, map) {
   const S = sunAt(day, hour), M = moonAt(day, hour), se = S[0] / RAD, me = M[0] / RAD, B = base(), night = smooth(-5, -11, se), byMoon = se < -5.5;
   // while the sun is up or its afterglow holds, the sky is the sun's; later the moon takes over, a full moon being a very faint sun
-  const src = byMoon ? Math.max(M[0], -12 * RAD) : S[0], raw = skyMap(src), sky = rich(raw.map((x, i) => x * B.gain[i % 3]), lerp(1.12, 1.5, smooth(20, -4, se))), T = thru(RG + .5, Math.sin(Math.max(src, .2 * RAD))), up = byMoon ? smooth(-1, 5, me) : smooth(-.9, 1.2, se);
+  const src = byMoon ? Math.max(M[0], -12 * RAD) : S[0], raw = map || skyMap(src), sky = rich(raw.map((x, i) => x * B.gain[i % 3]), lerp(1.12, 1.5, smooth(20, -4, se))), T = thru(RG + .5, Math.sin(Math.max(src, .2 * RAD))), up = byMoon ? smooth(-1, 5, me) : smooth(-.9, 1.2, se);
   if (!byMoon) compose(sky, se);
   const mean = LUM(meanOf(sky)), rel = Math.max(mean / B.mean, 1e-7);
   // the eye widens as light fails: brightness is drawn on a compressed scale, one common factor for sun and sky
-  const goal = byMoon ? .050 * lerp(.55, 1, smooth(2, 30, me)) : Math.max(.03, Math.pow(rel, .52)), k = goal / rel, sun = [26, 22.6, 17.2].map((c, i) => c * T[i] / B.T[i] * up * k); for (let i = 0; i < sky.length; i++) sky[i] = sky[i] * k * (byMoon ? .62 : 1) + (byMoon || se < -3 ? [.010, .013, .022][i % 3] * lerp(0, .9, night) : 0);
+  // and from sunset to starlight it slides evenly down to what the moon will give
+  const goal = byMoon ? .050 * lerp(.55, 1, smooth(2, 30, me)) * (1 + .75 * smooth(-10, -5.5, se)) : Math.exp(lerp(Math.log(Math.pow(rel, .52)), Math.log(.10), smooth(-.5, -5.6, se))), k = goal / rel, sun = [26, 22.6, 17.2].map((c, i) => c * T[i] / B.T[i] * up * k); for (let i = 0; i < sky.length; i++) sky[i] = sky[i] * k * (byMoon ? .62 : 1) + (byMoon || se < -3 ? [.010, .013, .022][i % 3] * lerp(0, .9, night) : 0);
   if (byMoon) { const l = LUM(sun); for (let i = 0; i < 3; i++) sun[i] = l * [.80, 1.02, 1.42][i]; } else {   // moonlight is a little warmer than daylight, but no one has ever seen it so
      const l = LUM(sun), w = .34 * smooth(9, 0, se); for (let i = 0; i < 3; i++) sun[i] = lerp(sun[i], l * [1.42, .90, .42][i], w); }   // the eye never sees the last light as red as it is
-  // the light never comes in lower than 6.5 degrees: below that the far bank would shut it out of the clearing altogether
-  const low = 6.5 * RAD, L = byMoon ? M : S, sd = dir(L, low), avg = meanOf(sky), hor = meanOf(sky, 0, 5), lum = LUM(sun);
-  return { sun: sd, sunCol: sun.map(c => Math.max(c, 1e-4)), true: dir(L, -.3), sky, avg, hor, night, moon: byMoon, sunHeight: se, moonHeight: me, glow: sun.map((c, i) => c / 26 * (byMoon ? .5 : 1) * lerp(1.0, 1.7, smooth(20, 3, se)) * [1, .99, .94][i]), stars: smooth(-6, -13, se), bright: goal, lum };
+  const avg = meanOf(sky), hor = meanOf(sky, 0, 5);
+  return aim({ sunCol: sun.map(c => Math.max(c, 1e-4)), sky, avg, hor, night, glow: sun.map((c, i) => c / 26 * (byMoon ? .5 : 1) * lerp(1.0, 1.7, smooth(20, 3, se)) * [1, .99, .94][i]), stars: smooth(-6, -13, se), bright: goal, dim: smooth(-1.5, -6.5, se) }, day, hour);
+}
+// The light between two moments that have been worked out already.
+export function between(A, B, f, day, hour) { const o = {}; for (const k of ['sunCol', 'sky', 'avg', 'hor', 'glow']) { const b = B[k]; o[k] = A[k].map((x, i) => x + (b[i] - x) * f); } for (const k of ['night', 'stars', 'bright', 'dim']) o[k] = lerp(A[k], B[k], f); return aim(o, day, hour); }
+
+// ---- the weather --------------------------------------------------------------------------------------------------------
+// cover: how much of the sky is one grey layer; patchy: single clouds crossing the sun; veil: fog
+export const WEATHER = {
+  fair: { cover: 0, patchy: 0, veil: 0, rain: 0, flakes: 0, wind: 1 }, clouds: { cover: .10, patchy: 1, veil: 0, rain: 0, flakes: 0, wind: 1.15 }, grey: { cover: 1, patchy: 0, veil: .03, rain: 0, flakes: 0, wind: 1.05 },
+  fog: { cover: .85, patchy: 0, veil: 1, rain: 0, flakes: 0, wind: .35 }, rain: { cover: 1, patchy: 0, veil: .10, rain: 1, flakes: 0, wind: 1.2 }, snow: { cover: 1, patchy: 0, veil: .20, rain: 0, flakes: 1, wind: .5 },
+};
+// What usually follows what, and how readily, by season (spring, summer, autumn, winter); minutes that a spell lasts
+const AFTER = { fair: { clouds: [3, 3, 2, 2], fog: [0, 0, 1.5, 1] }, clouds: { fair: [2.5, 4, 1.6, 1.5], grey: [2, 1.4, 2, 2.5] }, grey: { rain: [2.6, 2.4, 2.4, 3], clouds: [1.6, 2, 1, 1], fog: [.2, 0, .8, .8] }, rain: { grey: [1, 1, 1, 1], clouds: [1, 1.6, .7, .4] }, fog: { fair: [1, 1, 1.4, 1], grey: [.6, .3, .8, 1] } };
+const LASTS = { fair: [5, 10], clouds: [3, 6], grey: [2, 4], rain: [3.5, 7], fog: [4, 7] };
+export const falls = (day) => yearAt(day).cold > .55 ? 'snow' : 'rain';
+export function spellAfter(kind, day, r = Math.random) { const s = ['spring', 'summer', 'autumn', 'winter'].indexOf(seasonOf(day)), L = Object.entries(AFTER[kind == 'snow' ? 'rain' : kind]).map(([k, w]) => [k, w[s]]); let x = r() * L.reduce((a, b) => a + b[1], 0); for (const [k, w] of L) if ((x -= w) <= 0) return k; return 'fair'; }
+export const spellTime = (kind, r = Math.random) => { const [a, b] = LASTS[kind == 'snow' ? 'rain' : kind]; return (a + (b - a) * r()) * 60; };
+// Light under that weather. A closed layer hands on about the sky's own brightness, evenly and without a direction, brightest overhead.
+export function weathered(L, W) {
+  const fair = L.sunCol.map((x, i) => x * .100 + L.avg[i] * .65); if (!W || (W.cover < .001 && W.sun > .999)) return { ...L, cloudCol: fair };
+  const g = W.cover, E = (LUM(L.avg) * .50 + LUM(L.sunCol) * Math.max(L.sun[1], .12) * .045) * lerp(1, .78, Math.max(W.rain, W.flakes * .5)), grey = [.93 * E, E, 1.12 * E], sky = new Float32Array(L.sky.length);
+  for (let j = 0; j < SH; j++) { const v = (1 + 2 * Math.sin(((j / (SH - 1)) ** 2) * Math.PI / 2)) * .42; for (let i = 0; i < SW; i++) for (let k = 0; k < 3; k++) { const o = (j * SW + i) * 3 + k; sky[o] = lerp(L.sky[o], grey[k] * v, g); } }
+  const sun = L.sunCol.map(x => Math.max(x * W.sun, 1e-4)), clear = W.sun * (1 - g) ** 2; return { ...L, sky, avg: meanOf(sky), hor: meanOf(sky, 0, 5), sunCol: sun, lum: LUM(sun), glow: L.glow.map(x => x * W.sun), stars: L.stars * (1 - g) ** 2, moonSeen: L.moonSeen * clear, cloudCol: fair.map((x, i) => lerp(x, grey[i] * 1.12, g)) };
 }
 
 // ---- the year -----------------------------------------------------------------------------------------------------------
@@ -88,10 +118,11 @@ export function yearAt(day) {
     warm: span(d, 95, 130, 262, 290), glow: span(d, 156, 163, 196, 206) };
 }
 // How misty: dawn after a clear night, most of all in autumn, and a little at dusk.
-export function airAt(y, L) { const e = L.sunHeight, dawnish = Math.exp(-(((e - 4) / 7) ** 2)), season = span(y.day, 235, 275, 325, 350); return { fog: .0068 * (1 + dawnish * lerp(.55, 1.5, season) + season * .35 + y.cold * .25 + L.night * .25), mist: dawnish * lerp(.012, .05, season) + L.night * lerp(.006, .02, season), cloud: lerp(0, .05, y.cold) }; }
+export function airAt(y, L, W) { const e = L.sunHeight, dawnish = Math.exp(-(((e - 4) / 7) ** 2)), season = span(y.day, 235, 275, 325, 350); const c = W ? W.cover : 0; return { fog: (W ? W.veil * .040 + W.rain * .005 + W.flakes * .007 : 0) + .0068 * (1 + dawnish * lerp(.55, 1.5, season) + season * .35 + y.cold * .25 + L.night * .25), mist: (dawnish * lerp(.012, .05, season) + L.night * lerp(.006, .02, season)) * (1 - .7 * c) + (W ? W.veil * .02 + W.wet * W.sun * .012 : 0), cloud: lerp(0, .05, y.cold) * (1 - c) + c * .5 + (W ? W.patchy * .13 : 0) }; }
 
 // Everything about one moment.
-export function moment(day, hour) { const light = lightAt(day, hour), year = yearAt(day); return { day, hour, light, year, air: airAt(year, light), season: seasonOf(day) }; }
+export const CALM = { ...WEATHER.fair, sun: 1, wet: 0 };
+export function moment(day, hour, W = CALM) { const light = weathered(lightAt(day, hour), W), year = yearAt(day); return { day, hour, light, year, air: airAt(year, light, W), season: seasonOf(day), weather: W }; }
 // Who sings now, and how often (1 = as usual): from Swiss song calendars, by date and by height of the sun. Most sing longest
 // around sunrise, blackbird and robin also at dusk; the robin goes on through autumn and winter; the tawny owl calls most in autumn.
 export function choir(day, hour, s) {

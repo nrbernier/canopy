@@ -134,8 +134,10 @@ export class Birds {
 
   // Another hour or season: they have moved on meanwhile. At night they roost out of sight; bare twigs hide them less.
   season(M) {
-    const Y = M.year, s = M.light.sunHeight; this.night = s < -7; this.mesh.visible = !this.night; this.grounded = s < 6; this.thick = this.R.kinds.map(k => { const l = Y.leaf[k.name]; return l ? .10 + .9 * l.keep * l.size : k.name == 'fern' ? Y.fern.size * Y.fern.keep : 1; }); this.ready = false; this.alone = 0; for (const b of this.b) b.sight = -99;
+    const Y = M.year, s = M.light.sunHeight; this.night = s < -7; this.mesh.visible = !this.night; this.grounded = s < 6; this.damp = 0; this.thick = this.R.kinds.map(k => { const l = Y.leaf[k.name]; return l ? .10 + .9 * l.keep * l.size : k.name == 'fern' ? Y.fern.size * Y.fern.keep : 1; }); this.ready = false; this.alone = 0; for (const b of this.b) b.sight = -99;
   }
+  // The hour moves on and the weather turns: the kite wants warm air and a clear sky, the others go to roost when it is dark.
+  hour(M) { const s = M.light.sunHeight, W = M.weather, was = this.night; this.night = s < -7; this.mesh.visible = !this.night; this.grounded = s < 6 || W.cover > .6 || W.veil > .3; this.damp = Math.max(W.rain, W.flakes * .6); if (was && !this.night) { this.ready = false; for (const b of this.b) b.sight = -99; } }
   // ---- places to go: slim, fairly level branches to stand on, trunks to cling to, both sorted into squares of the map
   places(F) {
     const seats = this.seats = new Map(), trunks = this.trunks = new Map(), key = (p) => Math.floor(p[0] / CELL) + ',' + Math.floor(p[2] / CELL), put = (M, p, v) => { const k = key(p); if (!M.has(k)) M.set(k, []); M.get(k).push(v); };
@@ -164,7 +166,7 @@ export class Birds {
   }
   // The first robin sits where it will be seen: a few steps ahead, in the open, in the sun if there is any.
   debut(P) {
-    const r = this.rnd, e = P.eye, h = flat(P.fwd), L = []; for (const M of this.seats.values()) for (const q of M) if (len(sub(q[0], e)) < 4.4) { const s = this.onBranch(q); s.best = q[3]; L.push(s); } for (let i = 0; i < 160; i++) { const a = Math.atan2(h[2], h[0]) + r.g() * .3, l = r.r(2.4, 3.5), s = this.onGround(e[0] + Math.cos(a) * l, e[2] + Math.sin(a) * l); if (s) { s.d = norm([-h[2], 0, h[0]]); L.push(s); } }
+    const r = this.rnd, e = P.eye, h = flat(P.d || P.fwd), L = []; for (const M of this.seats.values()) for (const q of M) if (len(sub(q[0], e)) < 4.4) { const s = this.onBranch(q); s.best = q[3]; L.push(s); } for (let i = 0; i < 160; i++) { const a = Math.atan2(h[2], h[0]) + r.g() * .3, l = r.r(2.4, 3.5), s = this.onGround(e[0] + Math.cos(a) * l, e[2] + Math.sin(a) * l); if (s) { s.d = norm([-h[2], 0, h[0]]); L.push(s); } }
     let best = null, bs = -1e9; for (const s of L) { const D = sub(s.p, e), d = len(D), front = dot(flat(D), h); if (d < 2.4 || d > 4 || front < .9 || D[1] > 1.4) continue; const top = add(s.p, [0, .05, 0]), q = front * 6 - d * .5 + (s.ground ? 0 : 3) + (s.best ? 20 + D[1] * 12 : 0) - this.veil(e, top) * 3; if (q < bs) continue; const lit = q - Math.min(4, this.veil(top, mad(top, SUN, 26))) * 2; if (lit > bs) { bs = lit; best = s; } }
     return best;
   }
@@ -189,11 +191,11 @@ export class Birds {
   pick(b, P, mode) {
     const r = this.rnd, K = b.K, f = this.f, e = P.eye, flee = mode == 'flee', L = [], away = flat(sub(b.c, e)), safe = K.flee * ALERT * b.wary + .4, lead = b.follow;
     for (let i = 0; i < (flee ? 40 : mode == 'show' ? 110 : 60); i++) {
-      const show = mode == 'show', wide = show ? 1.5 : i < 24 ? 1.7 : 2.9, from = flee ? b.c : lead && !show ? lead : e, [r0, r1] = flee ? [6, 15] : show ? [safe, safe + 2.6] : lead ? [.8, 3.5] : K.near, dir = flee ? away : show ? P.fwd : null; let s;
-      if (mode == 'ground' || (!flee && !lead && r() < (show ? K.ground * .5 : K.ground))) { const a = show ? Math.atan2(P.fwd[2], P.fwd[0]) + (r() - .5) * 1.3 : r() * TAU, l = mode == 'ground' ? r.r(1.4, 3.8) : r.r(r0, r1), c = mode == 'ground' ? b.c : e; s = this.onGround(c[0] + Math.cos(a) * l, c[2] + Math.sin(a) * l); }
+      const show = mode == 'show', wide = show ? 1.5 : i < 24 ? 1.7 : 2.9, from = flee ? b.c : lead && !show ? lead : e, [r0, r1] = flee ? [6, 15] : show ? [safe, safe + 2.6] : lead ? [.8, 3.5] : K.near, dir = flee ? away : show ? P.d || P.fwd : null; let s;
+      if (mode == 'ground' || (!flee && !lead && r() < (show ? K.ground * .5 : K.ground))) { const a = show ? Math.atan2((P.d || P.fwd)[2], (P.d || P.fwd)[0]) + (r() - .5) * 1.3 : r() * TAU, l = mode == 'ground' ? r.r(1.4, 3.8) : r.r(r0, r1), c = mode == 'ground' ? b.c : e; s = this.onGround(c[0] + Math.cos(a) * l, c[2] + Math.sin(a) * l); }
       else s = K.cling ? this.onTrunk(this.near(this.trunks, from, r0, r1, dir, wide)) : this.onBranch(this.near(this.seats, from, r0, r1, dir, wide));
       if (!s) continue; const D = sub(s.p, e), l = len(D), h = s.p[1] - f.ground(s.p[0], s.p[2]); if (l < safe || this.b.some(o => o !== b && len(sub(o.to?.p || o.p, s.p)) < .45)) continue;
-      let q = r() * 3; if (h < K.low[0] - .05 || h > K.low[1]) q -= 3; if (show && !this.framed(s.p, P.view)) continue; if (show) q += 5 - Math.abs(l - safe - .5) * 2.2; q += flee ? Math.min(l, 15) * .22 + 1.5 * dot(norm(sub(s.p, b.c)), away) : dot(norm(D), P.fwd) * 1.2 - (show ? 0 : Math.abs(l - lerp(K.near[0], K.near[1], .35)) * .3); L.push([q, s]);
+      let q = r() * 3; if (h < K.low[0] - .05 || h > K.low[1]) q -= 3; if (show && !this.framed(s.p, P.view)) continue; if (show) q += 5 - Math.abs(l - safe - .5) * 2.2; q += flee ? Math.min(l, 15) * .22 + 1.5 * dot(norm(sub(s.p, b.c)), away) : dot(norm(D), P.d || P.fwd) * 1.2 - (show ? 0 : Math.abs(l - lerp(K.near[0], K.near[1], .35)) * .3); L.push([q, s]);
     }
     L.sort((x, y) => y[0] - x[0]); if (mode == 'show') { const T = []; for (const x of L.slice(0, 28)) { const v = this.veil(e, add(x[1].p, [0, b.scale * .5, 0])); if (v < 2) T.push([x[0] - v * 5, x[1]]); if (T.length > 7) break; } T.sort((x, y) => y[0] - x[0]); L.splice(0, L.length, ...T); } else if (!flee && mode != 'ground') { const T = L.slice(0, 5); for (const x of T) x[0] += 4 - Math.min(4, this.veil(e, x[1].p));   // where it can be seen, if there is a choice
       T.sort((x, y) => y[0] - x[0]); L.splice(0, T.length, ...T); }
@@ -244,7 +246,7 @@ export class Birds {
     if (!this.ready) { this.ready = true; for (const b of this.b) { if (b.K.kite) continue; b.c = e; b.v = [0, 0, 1]; b.st = 'none'; let s = null; for (let i = 0; i < 600 && !s; i++) { const [r0, q] = b.K.near, r1 = q * (1 + (i / 80 | 0) * .7); s = b.K.cling ? this.onTrunk(this.near(this.trunks, e, r0, r1)) : this.onBranch(this.near(this.seats, e, r0, r1)); if (s && len(sub(s.p, e)) < b.K.flee * ALERT + .4) s = null; } if (b.first) s = this.debut(P) || s; for (const L of this.seats.values()) { if (s) break; s = this.onBranch(L[0]); } b.to = s; b.p = s.p; b.c = mad(s.p, s.cling ? s.n : UP, this.stand(b, s) * b.scale); b.dist = len(sub(b.c, e)); this.settle(b); b.t = 2 + r() * 4; b.dip = 0; b.shuffle = 0; b.lean = b.K.lean; if (b.first) { b.stay = 45; if (s.ground) b.face = s.d; } } this.bind(); }
     const goal = P.goal ? P.goal.p : null;
     for (const b of this.b) {
-      b.t += dt; if (b.K.kite) { this.soar(b, dt, time); if (this.grounded) this.at.iPos.array[b.i * 4 + 3] = 0; continue; }
+      b.t += dt * (b.st == 'perch' && this.damp > 0 && !b.flee ? 1 - .6 * this.damp : 1); if (b.K.kite) { this.soar(b, dt, time); if (this.grounded) this.at.iPos.array[b.i * 4 + 3] = 0; continue; }
       const d = len(sub(b.c, e)); b.close += (clamp((b.dist - d) / dt, -9, 18) - b.close) * ease(dt, 14); b.dist = d; b.wary = Math.max(1, b.wary - dt * .009); if (b.retry > 0) b.retry -= dt;
       if (b.voice) { b.voice.at = b.c; b.singing = b.voice.until > this.now && b.st == 'perch'; b.gape += ((b.singing && b.k != 4 ? .5 + .5 * Math.sin(time * 23) : 0) - b.gape) * ease(dt, 30); }
       if (b.st == 'perch') this.perched(b, P, dt, sway, goal); if (b.st == 'crouch') this.crouched(b, dt, sway); if (b.st == 'fly') this.flying(b, P, dt);
