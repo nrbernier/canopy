@@ -2,7 +2,7 @@
 // Files are stored under their fingerprint: a new version downloads only what changed, checks every byte, and takes over
 // the next time the game is opened, or at once when asked to from the settings. An incomplete download changes nothing.
 const FILES = {
- "index.html": "6cb6ffd45a8b568e570296e095c38ac251dbd74891fd5e68fc4958c1995253b4",
+ "index.html": "31b16ef534b272e1ceba8233f6b2ab5b6f2deb6a290352be0ccd5d90bba8105b",
  "manifest.webmanifest": "e8f21d9f97a2a3f39a47cf994d176a1a3358e8daeba8cd0096e38694404af67d",
  "icons/apple-touch-icon.png": "ab4cb027ea7928b54619ca632de00ada27315b09615e74037dc152ae2d127bb5",
  "icons/favicon-48.png": "8dc6bf66a60438cdf86d2889c228861a03c31274ec6783c80f7d590a65a5bab2",
@@ -10,6 +10,7 @@ const FILES = {
  "icons/icon-512.png": "ecf31f8665a5f2da2367624b6769953283dc9a5465070c2ffa26991db0cba246",
  "js/almanac.js": "be6c29b50d439c348f5da7dd0acee0ead676247700eb98818b52b9d6f75f1324",
  "js/audio.js": "ec8bac95eb9d38cf7248477a54f07516b294f2be28a7d3e3e4f10dcf49a1341e",
+ "js/bench.js": "8bceda2afe08d8d25bc353fe4fe7bfd47729c1a8f809ea76f2f0a27a9964e569",
  "js/birds.js": "24f17f741dac36685114fac0d471261e2c6581d290c250426fd5a7ac083da9fb",
  "js/field.js": "2ac788b481fed4aa729421f48af517f0633304f0b1106fea8b9de935d7083b39",
  "js/flow.js": "6da26593ef1b6631d1f83f84e8475b7b170c50b4df8268abbfa1c2483fcf6d59",
@@ -17,7 +18,7 @@ const FILES = {
  "js/glsl.js": "0c287724a3eafc4c47e462c1a0ba19036f451846c1b0f3da4a653c1517537c14",
  "js/input.js": "db7655715c2643c402f35a6cd203290dfe18819a659bcc1f218d3a457997d3be",
  "js/insects.js": "4a8d99bd5d6abf91eb80f7affc482a7d401b17706d7885e5cd937e9ed22f5b07",
- "js/main.js": "3e49cb798a0949670e762dd8d25ac31841bb32b8bdbaf601673b224012e557a3",
+ "js/main.js": "411301f49fa484617c79b2ff5e7a9cc9f74c306bd8c6c0a55be1267d90ba10bd",
  "js/math.js": "51826768298c08e2fa4f0a923db869b7ef026d8c2f1bf00eff6a7fb96b6fa597",
  "js/offline.js": "0d4ccf0bc7cabd09738e5baddc0d39cd5c8139978bd409c1fa59cf26bf0ccec6",
  "js/paws.js": "4b9d9b6d9a97a31e1c87019ed47dc41b88b4a63e896de739b9694b03b2eceb81",

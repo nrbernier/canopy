@@ -104,9 +104,20 @@ h1{font:400 clamp(58px,15vw,132px)/.95 Marcellus,'Times New Roman',serif;letter-
   <div class="l"><span>Show paws</span><button id="pawb" aria-pressed="true">On</button></div>
   <div class="l"><span>Detail</span><span class="seg"><button data-q="low">Low</button><button data-q="medium">Medium</button><button data-q="high">High</button></span></div>
   <small>Changing detail regrows the forest.</small>
-  <button class="wide" id="back">Return to the clearing</button><button class="wide" id="close">Close</button>
+  <button class="wide" id="bench">Test performance</button><button class="wide" id="back">Return to the clearing</button><button class="wide" id="close">Close</button>
   <div id="version" hidden><small id="offline" role="status"></small><button id="latest">Get the latest version</button></div>
 </div>
+<style>
+#trial{position:fixed;left:0;right:0;bottom:0;padding:18px calc(20px + var(--r)) calc(22px + var(--b)) calc(20px + var(--l));background:linear-gradient(to top,rgba(6,10,5,.9),rgba(6,10,5,0));display:none;align-items:flex-end;justify-content:space-between;gap:16px;z-index:4;touch-action:none}
+.bench #trial{display:flex}.bench #hud,.bench #gear,.bench #when,.bench #title,.report #hud,.report #gear,.report #when{visibility:hidden}
+#trial small,#report small{display:block;color:var(--dim);font-size:15px}#trial span{font-size:18px}#benchx{min-height:46px;padding:0 18px;border-radius:10px;background:rgba(243,241,228,.14);flex:none}
+#report{position:fixed;inset:0;margin:auto;width:min(440px,calc(100vw - 28px));height:fit-content;max-height:calc(100% - 28px - var(--t) - var(--b));overflow-y:auto;touch-action:pan-y;padding:20px;border-radius:14px;background:rgba(14,19,11,.96);z-index:5;display:none}.report #report{display:block}
+#verdict{font:400 24px/1.25 Marcellus,serif;margin-bottom:6px}#hint{color:var(--dim);margin-bottom:12px}#bars div{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-top:1px solid rgba(243,241,228,.1)}#bars b{font-weight:500;color:var(--leaf);font-variant-numeric:tabular-nums}
+#numbers{width:100%;height:120px;margin-top:12px;padding:10px;border:0;border-radius:8px;background:rgba(0,0,0,.35);color:var(--dim);font:16px/1.35 ui-monospace,Menlo,monospace;resize:none;-webkit-user-select:text;user-select:text}
+#report button{width:100%;min-height:46px;margin-top:10px;border-radius:10px;background:rgba(243,241,228,.1)}#report #copy{background:var(--leaf);color:#18200a;font-weight:500}
+</style>
+<div id="trial" role="status"><div><small id="benchn"></small><span id="bencht">Getting ready</span></div><button id="benchx">Stop</button></div>
+<div id="report" role="dialog" aria-label="Performance report"><h2 id="verdict"></h2><p id="hint"></p><small>Frames per second</small><div id="bars"></div><textarea id="numbers" readonly aria-label="All numbers"></textarea><button id="copy">Copy the report</button><button id="reportx">Close</button></div>
 <script type="module" src="js/main.js"></script>
 <script type="module" src="js/offline.js"></script>
 </body>
