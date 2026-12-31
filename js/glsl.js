@@ -142,11 +142,11 @@ void main(){
 }`;
 // Everything small on the forest floor is planted by the GPU on a grid that follows the camera
 export const SCATTER_VS = COMMON + /* glsl */`
-in vec3 position; in vec3 normal; in vec3 aUV; in vec4 aPiv; uniform vec4 uGrid; // cells per side, cell size, reach, kind
+in vec3 position; in vec3 normal; in vec3 aUV; in vec4 aPiv; in float aIdx; uniform vec4 uGrid; // cells per side, cell size, reach, kind
 uniform vec4 uRect[12]; uniform vec4 uKindI; out vec3 vP; out vec3 vN; out vec3 vUV; flat out vec4 vI;
 vec4 h42(vec2 p){ vec4 q = fract(vec4(p.xyxy)*vec4(.1031, .1030, .0973, .1099)); q += dot(q, q.wzxy + 33.33); return fract((q.xxyz + q.yzzw)*q.zywx); }
 void main(){
-  int n = int(uGrid.x), id = gl_InstanceID; vec2 c = floor(uCam.xz/uGrid.y) + vec2(id % n, id / n) - uGrid.x*.5; vec4 h = h42(c + uGrid.w*37.), h2 = h42(c*1.7 + 91. + uGrid.w*13.); vec2 xz = (c + h.xy)*uGrid.y; float d = distance(xz, uCam.xz), kind = uGrid.w;
+  int n = int(uGrid.x), id = int(aIdx + .5); vec2 c = floor(uCam.xz/uGrid.y) + vec2(id % n, id / n) - uGrid.x*.5; vec4 h = h42(c + uGrid.w*37.), h2 = h42(c*1.7 + 91. + uGrid.w*13.); vec2 xz = (c + h.xy)*uGrid.y; float d = distance(xz, uCam.xz), kind = uGrid.w;
   vec4 g = groundAt(xz); vec3 q = vec3(xz.x, 0., xz.y); float n1 = texture(tNoise, q*.61).g, wet = texture(tNoise, q*.27).b, m = smoothstep(.02, .3, n1 - .53 + (wet - .45)*.7), patchy = texture(tNoise, q*.37 + kind*.21).a, keep, s;
   if (kind < 1.5){ keep = mix(1., .3, m)*(.55 + .7*patchy); s = mix(.055, .115, h2.x); } else if (kind < 2.5){ keep = smoothstep(.5, .66, patchy)*(.35 + m); s = mix(.10, .3, h2.x*h2.x); } else if (kind < 3.5){ keep = smoothstep(.53, .6, patchy)*.9; s = mix(.045, .085, h2.x); } else { keep = m*1.1; s = mix(.010, .024, h2.x); }
   if (kind > 4.5){ keep = smoothstep(.44, .60, texture(tNoise, q*.085 + .37).r*.75 + n1*.25)*uFlora.y*.85; s = mix(.085, .15, h2.x); } else if (kind > 2.5 && kind < 3.5) keep *= uFlora.x; else if (kind < 1.5) keep *= uFlora.z;

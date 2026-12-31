@@ -8,13 +8,13 @@ import { Sound } from './audio.js';
 import { Paws } from './paws.js';
 import { Birds } from './birds.js';
 import { Insects } from './insects.js';
-import { TIERS, pickTier, save } from './quality.js';
+import { TIERS, trim, pickTier, save } from './quality.js';
 import { Flow, Weather } from './flow.js';
 import { Tracks } from './tracks.js';
 import { clamp, lerp, noise3 } from './math.js';
 import { moment, today, seasonOf, dateOf, sunTimes, sunAt, phrase, falls, DAYS, MONTHS, MORNING } from './almanac.js';
 
-const $ = (id) => document.getElementById(id), canvas = $('c'), tier = pickTier(), q = { ...TIERS[tier] }, test = new URLSearchParams(location.search).has('test');
+const $ = (id) => document.getElementById(id), canvas = $('c'), tier = pickTier(), q = trim({ ...TIERS[tier] }), test = new URLSearchParams(location.search).has('test');
 const breathe = () => new Promise(r => setTimeout(r, 0)), prog = { tex: 0, bark: 0, light: 0 };
 const show = (t) => { const p = prog.tex * .4 + prog.bark * .5 + prog.light * .1; $('fill').style.transform = `scaleX(${p})`; if (t) $('stage').textContent = t; };
 

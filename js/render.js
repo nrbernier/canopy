@@ -147,7 +147,7 @@ export class Renderer {
 
     // --- the floor, and moss on the bark
     { const sr = this.rects.linden, fg = floorGeometry({ ...this.rects, sorrel: [sr[0], sr[2]] }), rect = this.rects.dead.map(r => new THREE.Vector4(...r.slice(0, 4)));
-      this.floor = q.floor.map(([k, n, cell, kind, layer, tint]) => { const g = new THREE.InstancedBufferGeometry(), b = attr(new THREE.BufferGeometry(), fg[k]); for (const a in b.attributes) g.setAttribute(a, b.attributes[a]); g.setIndex(b.index); g.instanceCount = n * n; const m = add(this.scene, g, this.mat(G.SCATTER_VS, G.LEAF_FS, { side: 2, d: kind < 1.5 ? { LOD0: 1 } : {}, u: { uGrid: U(new THREE.Vector4(n, cell, n * cell * .48, kind)), uRect: U(rect), uKindI: U(new THREE.Vector4(layer, tint, 0, 0)) } })); m.reach = n * cell * .5; m.kind = kind; return m; });
+      this.floor = q.floor.map(([k, n, cell, kind, layer, tint]) => { const g = new THREE.InstancedBufferGeometry(), b = attr(new THREE.BufferGeometry(), fg[k]); for (const a in b.attributes) g.setAttribute(a, b.attributes[a]); g.setIndex(b.index); g.setAttribute('aIdx', new THREE.InstancedBufferAttribute(new Float32Array(n * n), 1).setUsage(THREE.DynamicDrawUsage)); g.instanceCount = 0; const m = add(this.scene, g, this.mat(G.SCATTER_VS, G.LEAF_FS, { side: 2, d: kind < 1.5 ? { LOD0: 1 } : {}, u: { uGrid: U(new THREE.Vector4(n, cell, n * cell * .48, kind)), uRect: U(rect), uKindI: U(new THREE.Vector4(layer, tint, 0, 0)) } })); m.reach = n * cell * .5; m.kind = kind; m.n = n; m.cell = cell; return m; });
       const T = q.tufts, R = rng(9), p = [], bl = [], ix = []; for (let i = 0; i < T; i++) { const u = R(), v = R(), a = R(), h = R(); for (let j = 0; j < 3; j++) { const o = p.length / 4; for (const [x, y] of [[-1, 0], [1, 0], [0, 1]]) { p.push(u, v, a, h); bl.push(x, y, j); } ix.push(o, o + 1, o + 2); } }
       const w0 = this.wood[0].geometry, tg = new THREE.InstancedBufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 4)); tg.setAttribute('aBlade', new THREE.BufferAttribute(new Float32Array(bl), 3)); tg.setAttribute('aIdx', w0.attributes.aIdx); tg.setIndex(ix); tg.instanceCount = 0; this.tufts = add(this.scene, tg, this.mat(G.TUFT_VS, G.LEAF_FS, { side: 2 })); }
 
@@ -326,7 +326,8 @@ export class Renderer {
     const out = (x, y, z, r) => { for (let i = 0; i < 20; i += 4) if (P[i] * x + P[i + 1] * y + P[i + 2] * z + P[i + 3] < -r) return true; return false; };
     const capW = W.map(a => a.length), wood = (x, y, z, R, r, i, k) => { // k: how much smaller than its original this tree is
       const dx = x - cx, dy = y - cy, dz = z - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) - R; if (d > 1 && r < d * thin) return; if (d > .3 && out(x, y, z, R + .06)) return;
-      let l = d < lod0 ? 0 : d < 3.4 * k ? 1 : d < 11 * k || r > .16 ? 2 : 3; if (l == 0 && (cnt[0] >= cap0 || r < .006)) l = 1; if (l == 1 && cnt[1] >= cap1) l = 2; if (cnt[l] < capW[l]) W[l][cnt[l]++] = i; };
+      const s = r / Math.max(d, .01); let l = d < lod0 ? 0 : d < 3.4 * k && s > .012 ? 1 : s > .009 ? 2 : 3;   // by its size in the picture: a twig ten pixels wide needs no eight sides
+      if (l == 0 && (cnt[0] >= cap0 || r < .006)) l = 1; if (l == 1 && cnt[1] >= cap1) l = 2; if (cnt[l] < capW[l]) W[l][cnt[l]++] = i; };
     for (let i = 0, o = 0; i < n; i++, o += 6) wood(wc[o], wc[o + 1], wc[o + 2], wc[o + 3], wc[o + 4], i, 1);
     const LF = this.leaf, K = this.kinds, c3 = [0, 1, 2].map(() => new Uint32Array(K.length)), tw = this.tw, n0 = q.leaf0, n1 = q.leaf1, AR = LF.map(row => row.map(m => m && m.geometry.attributes.aIdx.array));
     const leaf = (x, y, z, R, c, id, k, share, X) => {
@@ -342,7 +343,13 @@ export class Renderer {
     }
     this.wood.forEach((m, i) => this.flush(m, cnt[i])); this.tufts.geometry.instanceCount = cnt[0]; this.tufts.visible = cnt[0] > 0;
     LF.forEach((row, l) => row.forEach((m, k) => m && this.flush(m, c3[l][k]))); this.nearLeaves = c3[0].reduce((a, b) => a + b, 0);
-    const alt = cy - this.field.ground(cx, cz); for (const m of this.floor) m.visible = m.on && alt < m.reach * .9;
+    const alt = cy - this.field.ground(cx, cz); for (const m of this.floor) {
+      if (!(m.on && alt < m.reach * .9)) { m.visible = false; continue; }
+      // only the cells in front of the eye, each as a box as tall as the ground may rise or fall over that distance
+      const A = m.geometry.attributes.aIdx.array, N = m.n, s = m.cell, x0 = (Math.floor(cx / s) - N * .5) * s, z0 = (Math.floor(cz / s) - N * .5) * s, far = (m.reach * .96 + s) ** 2, e = s * .5 + .35, gy = cy - alt; let c = 0;
+      for (let j = 0, i = 0; j < N; j++) for (let k = 0; k < N; k++, i++) { const x = x0 + (k + .5) * s, z = z0 + (j + .5) * s, d2 = (x - cx) ** 2 + (z - cz) ** 2; if (d2 > far) continue; const h = .45 + Math.sqrt(d2) * .6; let see = true; for (let q = 0; q < 16; q += 4) if (P[q] * x + P[q + 1] * gy + P[q + 2] * z + P[q + 3] < -(Math.abs(P[q]) + Math.abs(P[q + 2])) * e - Math.abs(P[q + 1]) * h) { see = false; break; } if (see) A[c++] = i; }
+      this.flush(m, c);
+    }
     for (const m of this.rings) { const s = m.step, v = m.material.uniforms.uRing.value; { v.x = Math.round(cx / s) * s; v.y = Math.round(cz / s) * s; } }
     this.rings[0].visible = this.rings[1].visible = true;
   }
@@ -356,7 +363,7 @@ export class Renderer {
     const hal = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; }, ph = this.q.phases, jx = hal(f % ph + 1, 2) - .5, jy = hal(f % ph + 1, 3) - .5;
     const J = P.clone(); J.elements[8] -= jx * 2 / this.rw * 1; J.elements[9] -= jy * 2 / this.rh * 1; const JVP = new THREE.Matrix4().multiplyMatrices(J, view);
     const pl = [], el = VP.elements, row = (i) => [el[i], el[i + 4], el[i + 8], el[i + 12]], w = row(3); for (const [i, s] of [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1]]) { const a = row(i), q = w.map((x, k) => x + s * a[k]), l = Math.hypot(q[0], q[1], q[2]); pl.push(...q.map(x => x / l)); }
-    this.cull(cam.p, cam.f, pl);
+    this.cull(cam.p, cam.f, pl); this.own?.(pl);
     u.uTime.value = time; u.uFrame.value = f; u.uCam.value.set(...cam.p); u.uVP.value.copy(JVP); u.uIVP.value.copy(JVP).invert(); u.uRes.value.set(this.rw, this.rh, 1 / this.rw, 1 / this.rh); u.uOut.value.set(this.outW, this.outH, 1 / this.outW, 1 / this.outH); u.uProj.value.set(1 / (th * asp), 1 / th); u.uJit.value.set(jx, jy); u.uReset.value = this.reset;
     this.motes.material.uniforms.uPx.value.set(1, this.rh / th * .5); this.motes.material.uniforms.uRes2.value.set(this.rw, this.rh); u.tDepth.value = null; r.setRenderTarget(this.tMain); r.setClearColor(0, 0); r.clear(); r.render(this.scene, this.cam); this.stats = { calls: r.info.render.calls, tris: r.info.render.triangles };
     u.tDepth.value = this.tMain.depthTexture; this.pass(m.half, this.tHalfT);

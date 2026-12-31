@@ -14,3 +14,5 @@ export function pickTier() {
   if (touch) return mem <= 4 || cores <= 4 ? 'low' : 'medium';
   return mem < 8 || cores < 6 ? 'medium' : 'high';
 }
+// A phone's screen is small and its chip has no fan: beyond this, more pixels and more hairs cost heat and show nothing.
+export const trim = (q) => { if (!matchMedia('(pointer: coarse)').matches) return q; q.maxPx = Math.min(q.maxPx, 1.5e6); q.fur = Math.min(q.fur, 12); q.wood = [Math.min(q.wood[0], 48), Math.min(q.wood[1], 20)]; q.shadow = Math.min(q.shadow, 3072); return q; };
