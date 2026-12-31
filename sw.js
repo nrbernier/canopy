@@ -2,7 +2,7 @@
 // Files are stored under their fingerprint: a new version downloads only what changed, checks every byte, and takes over
 // the next time the game is opened, or at once when asked to from the settings. An incomplete download changes nothing.
 const FILES = {
- "index.html": "31b16ef534b272e1ceba8233f6b2ab5b6f2deb6a290352be0ccd5d90bba8105b",
+ "index.html": "a35f6f856d35f8e2b4e9169b655c51c08a6cbcd94e41ab4de7fc82edc3b0027a",
  "manifest.webmanifest": "e8f21d9f97a2a3f39a47cf994d176a1a3358e8daeba8cd0096e38694404af67d",
  "icons/apple-touch-icon.png": "ab4cb027ea7928b54619ca632de00ada27315b09615e74037dc152ae2d127bb5",
  "icons/favicon-48.png": "8dc6bf66a60438cdf86d2889c228861a03c31274ec6783c80f7d590a65a5bab2",
@@ -10,7 +10,7 @@ const FILES = {
  "icons/icon-512.png": "ecf31f8665a5f2da2367624b6769953283dc9a5465070c2ffa26991db0cba246",
  "js/almanac.js": "be6c29b50d439c348f5da7dd0acee0ead676247700eb98818b52b9d6f75f1324",
  "js/audio.js": "ec8bac95eb9d38cf7248477a54f07516b294f2be28a7d3e3e4f10dcf49a1341e",
- "js/bench.js": "4dda4870f12affe919d9df10852e47f255340b4fd907fe61204f81576afcba7b",
+ "js/bench.js": "29af6531428bd3b316584991c9089e0880e3b52683cd8252b99076e126c610c4",
  "js/birds.js": "24f17f741dac36685114fac0d471261e2c6581d290c250426fd5a7ac083da9fb",
  "js/field.js": "2ac788b481fed4aa729421f48af517f0633304f0b1106fea8b9de935d7083b39",
  "js/flow.js": "6da26593ef1b6631d1f83f84e8475b7b170c50b4df8268abbfa1c2483fcf6d59",
@@ -18,7 +18,7 @@ const FILES = {
  "js/glsl.js": "62fe51417444a3c37b0b942171124336a308d0e95dbcd6030e3143036f9f34b0",
  "js/input.js": "db7655715c2643c402f35a6cd203290dfe18819a659bcc1f218d3a457997d3be",
  "js/insects.js": "4a8d99bd5d6abf91eb80f7affc482a7d401b17706d7885e5cd937e9ed22f5b07",
- "js/main.js": "192c583c86d33639e25971125bb18d84f0d6233383474c0370537051f215dea0",
+ "js/main.js": "5c043afd30f43368ee14346c935d077d724edd51e0d92ea4e3fb4e1794f72a69",
  "js/math.js": "51826768298c08e2fa4f0a923db869b7ef026d8c2f1bf00eff6a7fb96b6fa597",
  "js/offline.js": "0d4ccf0bc7cabd09738e5baddc0d39cd5c8139978bd409c1fa59cf26bf0ccec6",
  "js/paws.js": "8c7a896fe5b410f508ba97e2c90ecf532976d51ffc03150c7bd8c62030e5198e",

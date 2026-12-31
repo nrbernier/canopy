@@ -71,14 +71,23 @@ async function boot() {
 
   // Keep the frame rate up by trading resolution first, then reach of fine detail.
   let acc = 0, cnt = 0, hold = 0, ceil = 1, worst = 0, ease = 0; const L = R.live, base = { ...L };
-  // Some screens give a page only 30 frames a second, as iPhones do to save power. Then fewer pixels do not help, and after two tries they all come back.
-  let beat = 1000 / 60, tried = null; const adapt = (ms) => { if (ms > 250) return; acc += ms; if (++cnt < 40) return; const a = acc / cnt; acc = cnt = 0; hold--; const floor = q.scale * .62; if (a < beat * .8) beat = 1000 / 60;
-    if (beat < 20 && a > 31 && a < 36) { tried ??= { scale, ease }; if (scale < tried.scale * .72 || scale <= floor + .01 && ease > tried.ease) { beat = 1000 / 30; scale = Math.min(q.scale, Math.max(scale, tried.scale) * 1.1); ease = tried.ease; ceil = 1; tried = null; R.setScale(scale); detail(); hold = 8; return; } } else tried = null;
-    if (a > beat * 1.23) { if (scale > floor + .01) { scale = Math.max(floor, scale * (a > beat * 1.8 ? .82 : .91)); R.setScale(scale); ceil = Math.min(ceil, scale * 1.06); hold = 8; } else if (ease < 1) { ease = Math.min(1, ease + .34); detail(); hold = 8; } }
-    else if (a < beat * 1.056 && hold < 0) { if (ease > 0) { ease = Math.max(0, ease - .34); detail(); } else if (scale < Math.min(q.scale, ceil)) { scale = Math.min(q.scale, ceil, scale * 1.07); R.setScale(scale); } hold = 10; } };
+  // A screen shows a frame at each of its beats or not at all, so a device that just misses sixty a second stumbles between sixty and thirty,
+  // and fewer pixels hardly help. If two steps down have not brought it to sixty, every second beat is left out: thirty, even, sharp and cool.
+  // 'auto' finds out by itself and remembers; 30 and 60 are the player's own choice.
+  let pace = ['30', '60'].includes(save('fps')) ? save('fps') : 'auto', half = pace == '30' || pace == 'auto' && save('half') === tier, beat = 1000 / (half ? 30 : 60), low = 0;
+  const halve = (on) => { half = on; beat = 1000 / (on ? 30 : 60); scale = q.scale; ease = 0; ceil = 1; low = acc = cnt = 0; hold = 6; R.setScale(scale); detail(); };
+  const adapt = (ms) => { if (ms > 250) return; acc += ms; if (++cnt < 40) return; const a = acc / cnt; acc = cnt = 0; hold--; const floor = q.scale * .62;
+    if (a > beat * (half ? 1.12 : 1.23)) { if (!half && pace == 'auto' && ++low > 2) { halve(true); listen = []; return; } if (scale > floor + .01) { scale = Math.max(floor, scale * (a > beat * 1.8 ? .82 : .91)); R.setScale(scale); ceil = Math.min(ceil, scale * 1.06); hold = 8; } else if (ease < 1) { ease = Math.min(1, ease + .34); detail(); hold = 8; } }
+    else { low = Math.max(0, low - .25); if (a < beat * 1.056 && hold < 0) { if (ease > 0) { ease = Math.max(0, ease - .34); detail(); } else if (scale < Math.min(q.scale, ceil *= 1.02)) { scale = Math.min(q.scale, ceil, scale * 1.07); R.setScale(scale); } hold = 10; } } };
+  // Leaves out beats. A screen that itself keeps to thirty, to save power, says nothing about the device: that is not remembered, and when the game comes back into view
+  // we look again. To tell, a few beats pass without drawing, a tenth of a second or two.
+  let saver = false, listen = null; const due = (tick, since) => {
+    if (listen) { listen.push(tick); if (listen.length < 9) return false; const m = listen.slice(1).sort((a, b) => a - b)[4]; listen = null; cnt = 0; acc = beat - since; if (m > 28) saver = true; else if (m < 22) { if (saver) { saver = false; halve(false); } else save('half', tier); } return true; }
+    return !half || since > 1000 / 30 - 6; };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && half && saver && pace == 'auto') listen = []; });
   const detail = () => { const k = 1 - ease * .5; L.near = base.near * k; L.leaf0 = base.leaf0 * k; L.leaf1 = base.leaf1 * k; L.thinLeaf = base.thinLeaf * k; L.thin = base.thin * (1 + ease * .8); R.m.half.uniforms.uSteps.value = Math.round(q.shafts * (1 - ease * .4)); R.m.half.uniforms.uAO.value = Math.round(q.ao * (1 - ease * .4)); };
 
-  let trial = false, loaded = 0, last = 0, playing = false, fade = 0, stopped = false; const dot = $('aim');
+  let trial = false, loaded = 0, beatAt = 0, last = 0, playing = false, fade = 0, stopped = false; const dot = $('aim');
   // Sit still with a bird ahead and the eyes settle on it: the view narrows by a third, slowly, and lets go at the first step.
   let still = 0, focus = 0; const gaze = (dt, inp, v) => { still = P.speed < .12 && !P.air && !P.swim && !inp.x && !inp.y && Math.abs(inp.yaw) + Math.abs(inp.pitch) < .02 ? still + dt : 0; const on = still > .9 && P.motion > 0 && birds.watched(v); focus += ((on ? 1 : 0) - focus) * (1 - Math.exp(-dt * (on ? .9 : still > 0 ? .7 : 2.6))); if (focus > .001) v.fov = 2 * Math.atan(Math.tan(v.fov / 2) / (1 + .55 * focus)); };
   // To another hour or season: eyes close, the light of the whole forest is made again, eyes open.
@@ -96,7 +105,7 @@ async function boot() {
   };
   // Time and weather go on, a sliver of work each frame.
   let tock = 0, kept = 0; const passing = (dt) => { if (busy) return; flow.update(dt); tock += dt; if (tock < .5) return; birds.hour(R.now); insects.hour(R.now, tock); S.hour(R.now); kept += tock; tock = 0; if (when.pace == 'day') when.hour = flow.hour; if (kept > 15) { kept = 0; if (!test && when.pace == 'day') save('when', JSON.stringify(when)); } if (document.body.classList.contains('sky') && !held) sheet(); };
-  const frame = (t) => { if (stopped) return; requestAnimationFrame(frame); const ms = t - last; last = t; const dt = clamp(ms / 1000, .001, .05); if (document.hidden || trial) return; if (asleep) { if (playing) input.read(dt); return; } adapt(ms);
+  const frame = (t) => { if (stopped) return; requestAnimationFrame(frame); const tick = t - beatAt; beatAt = t; if (!trial && !asleep && !document.hidden && !due(tick, t - last)) return; const ms = t - last; last = t; const dt = clamp(ms / 1000, .001, .05); if (document.hidden || trial) return; if (asleep) { if (playing) input.read(dt); return; } adapt(ms);
     const inp = playing ? input.read(dt) : { x: 0, y: 0, yaw: Math.sin(time * .16) * .0005, pitch: 0 }; step(dt, inp); if (!stopped) passing(dt); fade += ((playing ? 1 : .82) - fade) * (1 - Math.exp(-dt * 1.4)); lid += (open - lid) * (1 - Math.exp(-dt * (open ? 1.9 : 5.5))); R.m.fin.uniforms.uFade.value = fade * lid; R.render(P.view, dt, time);
     dot.className = playing ? P.air ? 'air' : P.aim ? 'reach' : 'idle' : ''; };
 
@@ -134,12 +143,13 @@ async function boot() {
   $('sens').addEventListener('input', e => { input.sens = +e.target.value; save('sens', input.sens); }); input.sens = +(save('sens') || 1); $('sens').value = input.sens;
   const calm = matchMedia('(prefers-reduced-motion:reduce)').matches; P.motion = +(save('motion') ?? (calm ? 0 : .7)); $('mot').value = P.motion; $('mot').addEventListener('input', e => { P.motion = +e.target.value; save('motion', P.motion); });
   const front = (on) => { paws.show(on); $('pawb').setAttribute('aria-pressed', on); $('pawb').textContent = on ? 'On' : 'Off'; }; if (save('paws') === 'off') front(false); $('pawb').addEventListener('click', () => { const on = $('pawb').getAttribute('aria-pressed') != 'true'; front(on); save('paws', on ? 'on' : 'off'); });
+  const fps = () => document.querySelectorAll('[data-fps]').forEach(b => b.setAttribute('aria-pressed', b.dataset.fps == pace)); fps(); document.querySelectorAll('[data-fps]').forEach(b => b.addEventListener('click', () => { pace = b.dataset.fps; save('fps', pace); if (pace == 'auto') save('half', ''); saver = false; listen = null; halve(pace == '30'); fps(); }));
   document.querySelectorAll('[data-q]').forEach(b => { b.setAttribute('aria-pressed', b.dataset.q == tier); b.addEventListener('click', () => { save('tier', b.dataset.q); location.reload(); }); });
   // ---- the performance test
   const judge = async (quick) => {
     if (trial || busy) return; panel(false); clearTimeout(later); trial = true; input.active = false; input.release(); document.body.classList.add('bench'); $('bencht').textContent = 'Getting ready'; $('benchn').textContent = ''; const was = [P.p.slice(), P.fwd.slice()], pace = flow.pace, dress = async (M) => { tracks.clear(); await R.dress(M, breathe); flow.begin(M); nature(M); };
     const calmDay = async (d, h, kind) => { const W = new Weather(); W.auto = false; W.kind = kind; W.jump(d); await dress(moment(d, h, W.now)); };
-    const rate = { adapt, full: q.scale, idle: beat, get beat() { return beat; }, get ease() { return ease; }, fresh() { scale = q.scale; ease = 0; ceil = 1; hold = acc = cnt = 0; tried = null; beat = rate.idle > 28 && rate.idle < 40 ? 1000 / 30 : 1000 / 60; R.setScale(scale); detail(); } };
+    const rate = { adapt, due, get half() { return half; }, get pace() { return pace; }, full: q.scale, idle: beat, get beat() { return beat; }, get ease() { return ease; }, fresh() { halve(half); } };
     let res; try { const { bench } = await import('./bench.js'); await calmDay(DAYS.summer, MORNING, 'fair'); res = await bench({ R, P, F, field, paws, tracks, rate, step, passing, lens, home, tier, quick, loaded, time: () => time, dress: calmDay, summer: () => calmDay(DAYS.summer, MORNING, 'fair'), loom: () => { flow.pace = 'day'; return () => passing(1 / 60); } }); } catch (e) { res = { error: String(e.message || e) }; }
     flow.pace = pace; rate.fresh(); P.place(was[0], was[1], 0); $('bencht').textContent = 'Putting everything back'; await breathe(); await dress(which()); R.reset = 1; acc = cnt = 0; trial = false; document.body.classList.remove('bench'); input.active = playing; if (res.error == 'cancelled') return res;
     document.body.classList.add('report'); input.active = false; $('verdict').textContent = res.error ? 'The test did not finish' : res.verdict; $('hint').textContent = res.error || res.hint; $('numbers').value = res.text || ''; $('numbers').hidden = $('copy').hidden = !res.text; $('copy').textContent = 'Copy the report'; $('bars').replaceChildren(...(res.rows || []).map(x => { const d = document.createElement('div'), a = document.createElement('span'), b = document.createElement('b'); a.textContent = x.name; b.textContent = Math.round(x.fps); d.append(a, b); return d; })); return res; };
